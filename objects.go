@@ -36,6 +36,27 @@ func NewObjectForType(objType ObjectType) (Object, error) {
 	return reflect.New(ty).Interface().(Object), nil
 }
 
+// objectVersions holds the protocol versions in which an object type has been added or removed,
+// for the object types which do not exist in all the protocol versions. A nil version means no limit.
+var objectVersions = map[ObjectType]struct{ added, removed ttlv.Version }{
+	ObjectTypePGPKey:             {added: V1_2},
+	ObjectTypeTemplate:           {removed: V2_0},
+	ObjectTypeCertificateRequest: {added: V2_0},
+}
+
+// NewObjectForVersion is like [NewObjectForType] but it also checks that the object type exists in the given
+// protocol version. For example, the PGPKey object has been added in KMIP 1.2 and the Template object has been
+// removed in KMIP 2.0. If version is nil, no check is done.
+func NewObjectForVersion(objType ObjectType, version ttlv.Version) (Object, error) {
+	if v, ok := objectVersions[objType]; ok && version != nil {
+		if (v.added != nil && ttlv.CompareVersions(version, v.added) < 0) ||
+			(v.removed != nil && ttlv.CompareVersions(version, v.removed) >= 0) {
+			return nil, fmt.Errorf("Object type %s is not supported in KMIP %d.%d", ttlv.EnumStr(objType), version.Major(), version.Minor())
+		}
+	}
+	return NewObjectForType(objType)
+}
+
 // RegisterObject allows to register a new object with its corresponding struct.
 // This is useful to extend the library with custom object or to add support for new object types.
 func RegisterObject(objType ObjectType, obj Object) {
@@ -538,6 +559,8 @@ func (kb *KeyBlock) GetBytes() ([]byte, error) {
 	return *mat.Bytes, nil
 }
 
+// GetAttributes returns the KMIP 1.x attributes of the key value. With KMIP 2.0 or above, the attributes are in
+// the Attributes structure of the plain key value instead.
 func (kb *KeyBlock) GetAttributes() []Attribute {
 	if kb.KeyValue == nil || kb.KeyValue.Plain == nil {
 		return nil
@@ -569,7 +592,10 @@ func (kv *KeyValue) decode(d *ttlv.Decoder, tag int, format KeyFormatType) error
 
 type PlainKeyValue struct {
 	KeyMaterial KeyMaterial
-	Attribute   []Attribute
+	// KMIP 1.x attributes.
+	Attribute []Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0 attributes.
+	Attributes *Attributes `ttlv:",version=v2.0.."`
 }
 
 func (kv *PlainKeyValue) decode(d *ttlv.Decoder, format KeyFormatType) error {
@@ -577,7 +603,10 @@ func (kv *PlainKeyValue) decode(d *ttlv.Decoder, format KeyFormatType) error {
 		if err := kv.KeyMaterial.decode(d, TagKeyMaterial, format); err != nil {
 			return err
 		}
-		return d.Any(&kv.Attribute)
+		if err := d.Any(&kv.Attribute); err != nil {
+			return err
+		}
+		return d.Opt(TagAttributes, &kv.Attributes)
 	})
 }
 

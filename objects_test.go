@@ -83,6 +83,77 @@ func TestKeyBlock_NilKeyValue(t *testing.T) {
 	})
 }
 
+func TestNewObjectForVersion(t *testing.T) {
+	obj, err := NewObjectForVersion(ObjectTypeTemplate, V1_4)
+	require.NoError(t, err)
+	require.IsType(t, &Template{}, obj)
+
+	_, err = NewObjectForVersion(ObjectTypeTemplate, V2_0)
+	require.Error(t, err)
+
+	obj, err = NewObjectForVersion(ObjectTypeSymmetricKey, V2_0)
+	require.NoError(t, err)
+	require.IsType(t, &SymmetricKey{}, obj)
+
+	_, err = NewObjectForVersion(ObjectTypePGPKey, V1_1)
+	require.Error(t, err)
+
+	obj, err = NewObjectForVersion(ObjectTypePGPKey, V1_2)
+	require.NoError(t, err)
+	require.IsType(t, &PGPKey{}, obj)
+
+	obj, err = NewObjectForVersion(ObjectTypePGPKey, V2_0)
+	require.NoError(t, err)
+	require.IsType(t, &PGPKey{}, obj)
+
+	// The Certificate Request object has been added in KMIP 2.0, even if its implementation is registered.
+	RegisterObject(ObjectTypeCertificateRequest, &certificateRequestStub{})
+	t.Cleanup(func() { delete(objectTypes, ObjectTypeCertificateRequest) })
+
+	_, err = NewObjectForVersion(ObjectTypeCertificateRequest, V1_4)
+	require.ErrorContains(t, err, "not supported in KMIP 1.4")
+
+	obj, err = NewObjectForVersion(ObjectTypeCertificateRequest, V2_0)
+	require.NoError(t, err)
+	require.IsType(t, &certificateRequestStub{}, obj)
+}
+
+type certificateRequestStub struct{}
+
+func (*certificateRequestStub) ObjectType() ObjectType { return ObjectTypeCertificateRequest }
+
+func TestPlainKeyValue_Attributes(t *testing.T) {
+	key := SymmetricKey{KeyBlock: KeyBlock{
+		KeyFormatType: KeyFormatTypeRaw,
+		KeyValue: &KeyValue{Plain: &PlainKeyValue{
+			KeyMaterial: KeyMaterial{Bytes: &[]byte{0x01, 0x02}},
+			Attribute:   []Attribute{{AttributeName: AttributeNameCryptographicLength, AttributeValue: int32(16)}},
+			Attributes:  &Attributes{CryptographicLength: ptrTo[int32](16)},
+		}},
+	}}
+
+	for _, tc := range []struct {
+		name    string
+		version ProtocolVersion
+		want    PlainKeyValue
+	}{
+		{"v1.4", V1_4, PlainKeyValue{KeyMaterial: key.KeyBlock.KeyValue.Plain.KeyMaterial, Attribute: key.KeyBlock.KeyValue.Plain.Attribute}},
+		{"v2.0", V2_0, PlainKeyValue{KeyMaterial: key.KeyBlock.KeyValue.Plain.KeyMaterial, Attributes: key.KeyBlock.KeyValue.Plain.Attributes}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := ttlv.NewTTLVEncoder()
+			enc.SetVersion(tc.version)
+			enc.Any(&key)
+
+			got := SymmetricKey{}
+			require.NoError(t, ttlv.UnmarshalTTLV(enc.Bytes(), &got))
+			require.Equal(t, tc.want, *got.KeyBlock.KeyValue.Plain)
+			// GetAttributes only returns the KMIP 1.x attributes.
+			require.Equal(t, tc.want.Attribute, got.KeyBlock.GetAttributes())
+		})
+	}
+}
+
 func TestSecretData_Data(t *testing.T) {
 	t.Run("raw", func(t *testing.T) {
 		data := []byte("foobar")
