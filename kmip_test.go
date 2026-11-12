@@ -41,6 +41,56 @@ func TestEncodeDecodeRequest(t *testing.T) {
 
 }
 
+func TestDecodeReusedBatchItems(t *testing.T) {
+	decode := func(t *testing.T, item, into any) {
+		t.Helper()
+		enc := ttlv.NewTTLVEncoder()
+		enc.TagAny(kmip.TagBatchItem, item)
+		dec, err := ttlv.NewTTLVDecoder(enc.Bytes())
+		require.NoError(t, err)
+		require.NoError(t, dec.TagAny(kmip.TagBatchItem, into))
+	}
+
+	t.Run("Request", func(t *testing.T) {
+		ephemeral := true
+		first := kmip.RequestBatchItem{
+			Operation:         kmip.OperationDiscoverVersions,
+			Ephemeral:         &ephemeral,
+			UniqueBatchItemID: []byte{0x01},
+			RequestPayload:    &payloads.DiscoverVersionsRequestPayload{},
+		}
+		second := kmip.RequestBatchItem{
+			Operation:      kmip.OperationDiscoverVersions,
+			RequestPayload: &payloads.DiscoverVersionsRequestPayload{},
+		}
+		item := kmip.RequestBatchItem{}
+		decode(t, &first, &item)
+		require.Equal(t, first, item)
+		decode(t, &second, &item)
+		require.Equal(t, second, item)
+	})
+
+	t.Run("Response", func(t *testing.T) {
+		first := kmip.ResponseBatchItem{
+			Operation:         kmip.OperationDiscoverVersions,
+			UniqueBatchItemID: []byte{0x01},
+			ResultStatus:      kmip.ResultStatusOperationFailed,
+			ResultReason:      kmip.ResultReasonGeneralFailure,
+			ResultMessage:     "failure",
+		}
+		second := kmip.ResponseBatchItem{
+			Operation:       kmip.OperationDiscoverVersions,
+			ResultStatus:    kmip.ResultStatusSuccess,
+			ResponsePayload: &payloads.DiscoverVersionsResponsePayload{},
+		}
+		item := kmip.ResponseBatchItem{}
+		decode(t, &first, &item)
+		require.Equal(t, first, item)
+		decode(t, &second, &item)
+		require.Equal(t, second, item)
+	})
+}
+
 func TestEncodeDecodeResponse(t *testing.T) {
 	msg := kmip.ResponseMessage{
 		Header: kmip.ResponseHeader{
