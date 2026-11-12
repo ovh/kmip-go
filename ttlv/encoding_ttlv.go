@@ -83,6 +83,13 @@ func (enc *ttlvWriter) LongInteger(tag int, value int64) {
 	})
 }
 
+func (enc *ttlvWriter) DateTimeExtended(tag int, micros int64) {
+	enc.encodeAppend(tag, TypeDateTimeExtended, 8, func(b []byte) []byte {
+		//nolint:gosec // this cast is safe as we are appending a number to a byte slice.
+		return binary.BigEndian.AppendUint64(b, uint64(micros))
+	})
+}
+
 func (enc *ttlvWriter) BigInteger(tag int, value *big.Int) {
 	//TODO: Optimize by appending the bytes directly into the buffer
 	bytes, padVal, padLen := bigIntToBytes(value, 8)
@@ -205,7 +212,7 @@ func validateTTLVValues(buf []byte, depth int) error {
 			return Errorf("invalid TTLV tag 0x000000")
 		}
 		ty := Type(buf[3])
-		if ty == 0 || ty > TypeInterval {
+		if ty == 0 || ty > TypeDateTimeExtended {
 			return Errorf("invalid TTLV type %s", ty)
 		}
 		if !validValueLength(ty, int(length)) {
@@ -227,7 +234,7 @@ func validValueLength(ty Type, length int) bool {
 	switch ty {
 	case TypeInteger, TypeEnumeration, TypeInterval:
 		return length == 4
-	case TypeLongInteger, TypeBoolean, TypeDateTime:
+	case TypeLongInteger, TypeBoolean, TypeDateTime, TypeDateTimeExtended:
 		return length == 8
 	case TypeBigInteger:
 		return length > 0 && length%8 == 0
@@ -304,6 +311,18 @@ func (dec *ttlvReader) Integer(tag int) (int32, error) {
 func (dec *ttlvReader) LongInteger(tag int) (int64, error) {
 	if err := dec.assertType(TypeLongInteger, tag); err != nil {
 		return 0, err
+	}
+	//nolint:gosec // this cast is safe as we are parsing raw bytes.
+	v := int64(binary.BigEndian.Uint64(dec.value()))
+	return v, dec.Next()
+}
+
+func (dec *ttlvReader) DateTimeExtended(tag int) (int64, error) {
+	if err := dec.assertType(TypeDateTimeExtended, tag); err != nil {
+		return 0, err
+	}
+	if dec.len() != 8 {
+		return 0, Errorf("invalid TTLV Date Time Extended value length: got %d bytes, expected 8", dec.len())
 	}
 	//nolint:gosec // this cast is safe as we are parsing raw bytes.
 	v := int64(binary.BigEndian.Uint64(dec.value()))

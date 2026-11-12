@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDecodeValue(t *testing.T) {
@@ -32,6 +33,7 @@ func TestDecodeValue(t *testing.T) {
 				enc.DateTime(7, now)
 				enc.Interval(8, 8*time.Second)
 				enc.Enum(0, 9, 9)
+				enc.DateTimeExtended(10, now.Add(123456*time.Microsecond))
 			})
 
 			bytes := enc.Bytes()
@@ -41,6 +43,43 @@ func TestDecodeValue(t *testing.T) {
 			assert.NoError(t, err)
 			marsh := tc.marshal(val)
 			assert.Equal(t, bytes, marsh)
+		})
+	}
+}
+
+func TestDateTimeExtendedField(t *testing.T) {
+	type payload struct {
+		Date DateTimeExtended `ttlv:"0x540001"`
+	}
+	date := time.Date(2026, 12, 4, 13, 37, 0, 123456789, time.UTC)
+
+	for _, tc := range []struct {
+		name string
+		enc  func() Encoder
+		dec  func([]byte) (Decoder, error)
+	}{
+		{"TTLV", NewTTLVEncoder, NewTTLVDecoder},
+		{"XML", NewXMLEncoder, NewXMLDecoder},
+		{"JSON", NewJSONEncoder, NewJSONDecoder},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := tc.enc()
+			enc.TagAny(0x540000, &payload{Date: DateTimeExtended{date}})
+			data := enc.Bytes()
+
+			dec, err := tc.dec(data)
+			require.NoError(t, err)
+			val := Value{}
+			require.NoError(t, dec.TagAny(0x540000, &val))
+			field := val.Value.(Struct)[0]
+			require.IsType(t, DateTimeExtended{}, field.Value, "encoded as a Date Time Extended")
+
+			dec, err = tc.dec(data)
+			require.NoError(t, err)
+			got := payload{}
+			require.NoError(t, dec.TagAny(0x540000, &got))
+			require.Equal(t, date.UnixMicro(), got.Date.UnixMicro(), "the microseconds are kept")
+			require.Zero(t, got.Date.Nanosecond()%1000, "the nanoseconds are dropped")
 		})
 	}
 }
