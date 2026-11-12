@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/ovh/kmip-go"
 	"github.com/ovh/kmip-go/kmipserver"
@@ -56,6 +57,37 @@ func TestHttpHandler_TTLV(t *testing.T) {
 			require.Len(t, resp.BatchItem, 1)
 			require.Equal(t, uid, resp.BatchItem[0].ResponsePayload.(*payloads.ActivateResponsePayload).UniqueIdentifier)
 		})
+	}
+}
+
+func TestHttpHandler_ResponseNotEncodable(t *testing.T) {
+	mux := kmipserver.NewBatchExecutor()
+	mux.Route(kmip.OperationObtainLease, kmipserver.HandleFunc(func(ctx context.Context, req *payloads.ObtainLeaseRequestPayload) (*payloads.ObtainLeaseResponsePayload, error) {
+		return &payloads.ObtainLeaseResponsePayload{UniqueIdentifier: req.UniqueIdentifier, LeaseTime: -time.Second}, nil
+	}))
+
+	for _, count := range []int{1, 2} {
+		reqPayloads := make([]kmip.OperationPayload, count)
+		for i := range reqPayloads {
+			reqPayloads[i] = &payloads.ObtainLeaseRequestPayload{UniqueIdentifier: "foobar"}
+		}
+		msg := kmip.NewRequestMessage(kmip.V1_4, reqPayloads...)
+		body := ttlv.MarshalTTLV(msg)
+		httpReq := httptest.NewRequest(http.MethodPost, "/kmip", bytes.NewReader(body))
+		httpReq.Header.Set("Content-Type", "application/octet-stream")
+		httpReq.Header.Set("Content-Length", strconv.Itoa(len(body)))
+		rec := httptest.NewRecorder()
+		kmipserver.NewHTTPHandler(mux).ServeHTTP(rec, httpReq)
+
+		resp := kmip.ResponseMessage{}
+		require.NoError(t, ttlv.UnmarshalTTLV(rec.Body.Bytes(), &resp))
+		require.EqualValues(t, count, resp.Header.BatchCount)
+		require.Len(t, resp.BatchItem, count)
+		for i, bi := range resp.BatchItem {
+			require.Equal(t, kmip.OperationObtainLease, bi.Operation)
+			require.Equal(t, msg.BatchItem[i].UniqueBatchItemID, bi.UniqueBatchItemID)
+			require.Equal(t, kmip.ResultReasonGeneralFailure, bi.ResultReason)
+		}
 	}
 }
 

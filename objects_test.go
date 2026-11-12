@@ -83,6 +83,56 @@ func TestKeyBlock_NilKeyValue(t *testing.T) {
 	})
 }
 
+func TestNewObjectForType_CertificateRequest(t *testing.T) {
+	obj, err := NewObjectForType(ObjectTypeCertificateRequest)
+	require.NoError(t, err)
+	require.IsType(t, &CertificateRequest{}, obj)
+}
+
+func TestCertificateRequest_Encoding(t *testing.T) {
+	csr := &CertificateRequest{CertificateRequestType: CertificateRequestTypePKCS_10, CertificateRequestValue: []byte{1, 2, 3}}
+	enc := ttlv.NewTTLVEncoder()
+	enc.SetVersion(V2_0)
+	enc.Any(csr)
+	require.Equal(t, []byte{0x42, 0x00, 0x18}, enc.Bytes()[:3], "encoded with the Certificate Request tag")
+
+	got := &CertificateRequest{}
+	require.NoError(t, ttlv.UnmarshalTTLV(enc.Bytes(), got))
+	require.Equal(t, csr, got)
+}
+
+func TestPlainKeyValue_Attributes(t *testing.T) {
+	key := SymmetricKey{KeyBlock: KeyBlock{
+		KeyFormatType: KeyFormatTypeRaw,
+		KeyValue: &KeyValue{Plain: &PlainKeyValue{
+			KeyMaterial: KeyMaterial{Bytes: &[]byte{0x01, 0x02}},
+			Attribute:   []Attribute{{AttributeName: AttributeNameCryptographicLength, AttributeValue: int32(16)}},
+			Attributes:  &Attributes{Attribute: []Attribute{{AttributeName: AttributeNameCryptographicLength, AttributeValue: int32(16)}}},
+		}},
+	}}
+
+	for _, tc := range []struct {
+		name    string
+		version ProtocolVersion
+		want    PlainKeyValue
+	}{
+		{"v1.4", V1_4, PlainKeyValue{KeyMaterial: key.KeyBlock.KeyValue.Plain.KeyMaterial, Attribute: key.KeyBlock.KeyValue.Plain.Attribute}},
+		{"v2.0", V2_0, PlainKeyValue{KeyMaterial: key.KeyBlock.KeyValue.Plain.KeyMaterial, Attributes: key.KeyBlock.KeyValue.Plain.Attributes}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := ttlv.NewTTLVEncoder()
+			enc.SetVersion(tc.version)
+			enc.Any(&key)
+
+			got := SymmetricKey{}
+			require.NoError(t, ttlv.UnmarshalTTLV(enc.Bytes(), &got))
+			require.Equal(t, tc.want, *got.KeyBlock.KeyValue.Plain)
+			// GetAttributes only returns the KMIP 1.x attributes.
+			require.Equal(t, tc.want.Attribute, got.KeyBlock.GetAttributes())
+		})
+	}
+}
+
 func TestSecretData_Data(t *testing.T) {
 	t.Run("raw", func(t *testing.T) {
 		data := []byte("foobar")

@@ -93,6 +93,16 @@ type wireCodec struct {
 	unmarshal   func([]byte, any) error
 }
 
+// encode marshals msg. The marshal functions panic on a value which cannot be encoded: an error is returned instead.
+func (c wireCodec) encode(msg any) (body []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = ttlv.Errorf("cannot encode the message: %v", r)
+		}
+	}()
+	return c.marshal(msg), nil
+}
+
 var (
 	codecTTLV = wireCodec{"application/octet-stream", ttlv.MarshalTTLV, ttlv.UnmarshalTTLV}
 	codecXML  = wireCodec{"text/xml", ttlv.MarshalXML, ttlv.UnmarshalXML}
@@ -433,7 +443,10 @@ func (h *transport) RoundTrip(ctx context.Context, msg *kmip.RequestMessage) (*k
 	if h.closed.Load() {
 		return nil, net.ErrClosed
 	}
-	body := h.codec.marshal(msg)
+	body, err := h.codec.encode(msg)
+	if err != nil {
+		return nil, fmt.Errorf("kmip http: encode request: %w", err)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, bytes.NewReader(body))
 	if err != nil {

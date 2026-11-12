@@ -157,7 +157,14 @@ func (c *conn) writeloop() {
 	for !c.closed.Load() {
 		select {
 		case req := <-c.tx:
-			if err := c.stream.Send(req.msg); err != nil {
+			err := c.stream.Send(req.msg)
+			if ttlv.IsErrEncoding(err) {
+				// Nothing was written, so the connection is still usable.
+				req.err <- err
+				close(req.err)
+				continue
+			}
+			if err != nil {
 				if errors.Is(err, net.ErrClosed) {
 					err = io.ErrClosedPipe
 				}
@@ -207,7 +214,8 @@ func (c *conn) send(ctx context.Context, msg *kmip.RequestMessage) (mayBeSent bo
 		// delivered whole.
 		select {
 		case err := <-errCh:
-			return true, err
+			// A request which cannot be encoded is not written at all.
+			return !ttlv.IsErrEncoding(err), err
 		case <-c.ctx.Done():
 			// No need to close the client as c.ctx is canceled only when client is closed
 			return true, context.Cause(c.ctx)

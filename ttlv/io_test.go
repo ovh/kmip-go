@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,21 @@ func TestStream_Recv_MaxMessageSize(t *testing.T) {
 		err := stream.Recv(&out)
 		require.NoError(t, err)
 	})
+}
+
+func TestStream_Send_NotEncodable(t *testing.T) {
+	out := &bytes.Buffer{}
+	stream := NewStream(nopCloser{out}, 0)
+
+	err := stream.Send(Value{Tag: 0x42007c, Value: -time.Second})
+	require.ErrorContains(t, err, "interval cannot be negative")
+	require.True(t, IsErrEncoding(err))
+	require.Empty(t, out.Bytes())
+
+	// Nothing was written, so the stream can still be used.
+	msg := Value{Tag: 0x42007c, Value: time.Second}
+	require.NoError(t, stream.Send(msg))
+	require.Equal(t, MarshalTTLV(msg), out.Bytes())
 }
 
 func TestStream_Recv_LargeMessageInChunks(t *testing.T) {

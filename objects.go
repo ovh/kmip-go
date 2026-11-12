@@ -25,6 +25,8 @@ var objectTypes = map[ObjectType]reflect.Type{
 	ObjectTypeOpaqueObject: reflect.TypeFor[OpaqueObject](),
 	ObjectTypeTemplate:     reflect.TypeFor[Template](),
 	ObjectTypePGPKey:       reflect.TypeFor[PGPKey](),
+
+	ObjectTypeCertificateRequest: reflect.TypeFor[CertificateRequest](),
 }
 
 // TODO: Make it private.
@@ -538,6 +540,8 @@ func (kb *KeyBlock) GetBytes() ([]byte, error) {
 	return *mat.Bytes, nil
 }
 
+// GetAttributes returns the KMIP 1.x attributes of the key value. With KMIP 2.0 or above, the attributes are in
+// the Attributes structure of the plain key value instead.
 func (kb *KeyBlock) GetAttributes() []Attribute {
 	if kb.KeyValue == nil || kb.KeyValue.Plain == nil {
 		return nil
@@ -569,7 +573,10 @@ func (kv *KeyValue) decode(d *ttlv.Decoder, tag int, format KeyFormatType) error
 
 type PlainKeyValue struct {
 	KeyMaterial KeyMaterial
-	Attribute   []Attribute
+	// KMIP 1.x attributes.
+	Attribute []Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0 attributes.
+	Attributes *Attributes `ttlv:",version=v2.0.."`
 }
 
 func (kv *PlainKeyValue) decode(d *ttlv.Decoder, format KeyFormatType) error {
@@ -577,7 +584,10 @@ func (kv *PlainKeyValue) decode(d *ttlv.Decoder, format KeyFormatType) error {
 		if err := kv.KeyMaterial.decode(d, TagKeyMaterial, format); err != nil {
 			return err
 		}
-		return d.Any(&kv.Attribute)
+		if err := d.Any(&kv.Attribute); err != nil {
+			return err
+		}
+		return d.Opt(TagAttributes, &kv.Attributes)
 	})
 }
 
@@ -700,6 +710,16 @@ type OpaqueObject struct {
 
 func (sd *OpaqueObject) ObjectType() ObjectType {
 	return ObjectTypeOpaqueObject
+}
+
+// CertificateRequest is a managed object holding a certificate request (ie: PKCS#10), added in KMIP 2.0.
+type CertificateRequest struct {
+	CertificateRequestType  CertificateRequestType
+	CertificateRequestValue []byte
+}
+
+func (cr *CertificateRequest) ObjectType() ObjectType {
+	return ObjectTypeCertificateRequest
 }
 
 // Deprecated: deprecated as of KMIP 1.3.

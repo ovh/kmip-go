@@ -108,6 +108,52 @@ func TestServerRequest_Panic(t *testing.T) {
 	require.ErrorContains(t, err, ttlv.EnumStr(kmip.ResultReasonGeneralFailure))
 }
 
+func TestServerRequest_BatchResponseNotEncodable(t *testing.T) {
+	mux := kmipserver.NewBatchExecutor()
+	client := kmiptest.NewClientAndServer(t, mux)
+
+	mux.Route(kmip.OperationActivate, kmipserver.HandleFunc(func(ctx context.Context, req *payloads.ActivateRequestPayload) (*payloads.ActivateResponsePayload, error) {
+		return &payloads.ActivateResponsePayload{UniqueIdentifier: req.UniqueIdentifier}, nil
+	}))
+	mux.Route(kmip.OperationObtainLease, kmipserver.HandleFunc(func(ctx context.Context, req *payloads.ObtainLeaseRequestPayload) (*payloads.ObtainLeaseResponsePayload, error) {
+		return &payloads.ObtainLeaseResponsePayload{UniqueIdentifier: req.UniqueIdentifier, LeaseTime: -time.Second}, nil
+	}))
+
+	// Each batch item gets its own error.
+	result, err := client.Batch(context.Background(),
+		&payloads.ActivateRequestPayload{UniqueIdentifier: "foobar"},
+		&payloads.ObtainLeaseRequestPayload{UniqueIdentifier: "foobar"},
+	)
+	require.NoError(t, err)
+	require.Len(t, result, 2)
+	for i, op := range []kmip.Operation{kmip.OperationActivate, kmip.OperationObtainLease} {
+		require.Equal(t, op, result[i].Operation)
+		require.Equal(t, []byte{0, 0, 0, 0, 0, 0, 0, byte(i)}, result[i].UniqueBatchItemID)
+		require.Equal(t, kmip.ResultStatusOperationFailed, result[i].ResultStatus)
+		require.Equal(t, kmip.ResultReasonGeneralFailure, result[i].ResultReason)
+		require.Nil(t, result[i].ResponsePayload)
+	}
+}
+
+func TestServerRequest_ResponseNotEncodable(t *testing.T) {
+	mux := kmipserver.NewBatchExecutor()
+	client := kmiptest.NewClientAndServer(t, mux)
+
+	leaseTime := -time.Second
+	mux.Route(kmip.OperationObtainLease, kmipserver.HandleFunc(func(ctx context.Context, req *payloads.ObtainLeaseRequestPayload) (*payloads.ObtainLeaseResponsePayload, error) {
+		return &payloads.ObtainLeaseResponsePayload{UniqueIdentifier: req.UniqueIdentifier, LeaseTime: leaseTime, LastChangeDate: time.Unix(1700000000, 0)}, nil
+	}))
+
+	_, err := client.ObtainLease("foobar").Exec()
+	require.ErrorContains(t, err, ttlv.EnumStr(kmip.ResultReasonGeneralFailure))
+
+	// The server keeps serving the connection.
+	leaseTime = time.Second
+	resp, err := client.ObtainLease("foobar").Exec()
+	require.NoError(t, err)
+	require.Equal(t, time.Second, resp.LeaseTime)
+}
+
 func TestServerRequest_UnsupportedOperation(t *testing.T) {
 	mux := kmipserver.NewBatchExecutor()
 	client := kmiptest.NewClientAndServer(t, mux)

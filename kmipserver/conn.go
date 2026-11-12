@@ -151,14 +151,21 @@ func (c *conn) readloop() {
 
 // writeloop continuously listens for outgoing messages on the tx channel and sends them over the stream.
 // It handles errors during sending, propagates them back to the sender via the req.err channel, and terminates
-// the connection on failure. The loop exits when the connection is closed or the context is done.
+// the connection on failure, unless the message could not be encoded. The loop exits when the connection is closed or the context is done.
 // Any remaining messages in the tx channel are not drained when the context is canceled (see TODO).
 func (c *conn) writeloop() {
 	defer c.logger.Debug("Exiting writeloop")
 	for !c.closed.Load() {
 		select {
 		case req := <-c.tx:
-			if err := c.stream.Send(req.msg); err != nil {
+			err := c.stream.Send(req.msg)
+			if ttlv.IsErrEncoding(err) {
+				// Nothing was written, so the connection is still usable.
+				req.err <- err
+				close(req.err)
+				continue
+			}
+			if err != nil {
 				c.logger.Debug("write fail:", "err", err)
 				if errors.Is(err, net.ErrClosed) {
 					err = io.ErrClosedPipe

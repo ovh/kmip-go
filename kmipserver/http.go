@@ -116,11 +116,27 @@ func (hdl HTTPHandler) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		resp = hdl.inner.HandleRequest(ctx, &msg)
 	}
 
-	buf = marshaller(resp)
+	buf, err = encodeResponse(marshaller, resp)
+	if err != nil {
+		// The handlers returned a value which cannot be encoded: the client gets an error instead.
+		slog.Error("Failed to encode the response", "err", err)
+		buf = marshaller(handleEncodingError(req.Context(), &msg, resp))
+	}
 	if _, err := rw.Write(buf); err != nil {
 		//TODO: Use user provided logger maybe ?
 		slog.Error("Failed to write HTTP response", "err", err)
 	}
+}
+
+// encodeResponse marshals resp. The marshal functions panic on a value which cannot be encoded: an error is returned
+// instead.
+func encodeResponse(marshal func(any) []byte, resp *kmip.ResponseMessage) (buf []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = ttlv.Errorf("cannot encode the message: %v", r)
+		}
+	}()
+	return marshal(resp), nil
 }
 
 func (hdl HTTPHandler) handleError(ctx context.Context, err error, req *kmip.RequestMessage) *kmip.ResponseMessage {

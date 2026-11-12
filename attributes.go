@@ -82,6 +82,19 @@ const (
 	AttributeNameNeverExtractable    AttributeName = "Never Extractable"
 )
 
+// KMIP 2.0.
+// These attributes do not exist in KMIP 1.x, so they are not listed in [AllAttributeNames].
+const (
+	AttributeNameKeyFormatType         AttributeName = "Key Format Type"
+	AttributeNameNISTKeyType           AttributeName = "NIST Key Type"
+	AttributeNameOpaqueDataType        AttributeName = "Opaque Data Type"
+	AttributeNameProtectionLevel       AttributeName = "Protection Level"
+	AttributeNameProtectionPeriod      AttributeName = "Protection Period"
+	AttributeNameProtectionStorageMask AttributeName = "Protection Storage Mask"
+	AttributeNameQuantumSafe           AttributeName = "Quantum Safe"
+	AttributeNameShortUniqueIdentifier AttributeName = "Short Unique Identifier"
+)
+
 var AllAttributeNames = []AttributeName{
 	AttributeNameUniqueIdentifier, AttributeNameName, AttributeNameObjectType, AttributeNameOperationPolicyName, AttributeNameObjectGroup,
 	AttributeNameContactInformation, AttributeNameInitialDate, AttributeNameActivationDate, AttributeNameProcessStartDate, AttributeNameProtectStopDate,
@@ -150,6 +163,19 @@ var attrTypes = map[AttributeName]reflect.Type{
 	AttributeNameAlwaysSensitive:     reflect.TypeFor[bool](),
 	AttributeNameExtractable:         reflect.TypeFor[bool](),
 	AttributeNameNeverExtractable:    reflect.TypeFor[bool](),
+}
+
+// attrTypesV2 holds the types of the attributes which do not exist in KMIP 1.x. If a KMIP 1.x message contains one
+// of them, it's decoded into a [ttlv.Value], as any other unknown attribute.
+var attrTypesV2 = map[AttributeName]reflect.Type{
+	AttributeNameKeyFormatType:         reflect.TypeFor[KeyFormatType](),
+	AttributeNameNISTKeyType:           reflect.TypeFor[NISTKeyType](),
+	AttributeNameOpaqueDataType:        reflect.TypeFor[OpaqueDataType](),
+	AttributeNameProtectionLevel:       reflect.TypeFor[ProtectionLevel](),
+	AttributeNameProtectionPeriod:      reflect.TypeFor[time.Duration](),
+	AttributeNameProtectionStorageMask: reflect.TypeFor[ProtectionStorageMask](),
+	AttributeNameQuantumSafe:           reflect.TypeFor[bool](),
+	AttributeNameShortUniqueIdentifier: reflect.TypeFor[[]byte](),
 }
 
 func newAttribute(name AttributeName) reflect.Value {

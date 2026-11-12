@@ -256,7 +256,13 @@ func (srv *Server) handleConn(conn net.Conn) {
 			break
 		}
 
-		if err := stream.send(resp); err != nil {
+		err = stream.send(resp)
+		if ttlv.IsErrEncoding(err) {
+			// The handlers returned a value which cannot be encoded: the client gets an error instead.
+			logger.Error("Failed to encode the response", "err", err)
+			err = stream.send(handleEncodingError(ctx, msg, resp))
+		}
+		if err != nil {
 			logger.Warn("Fail to write data. Closing client connection", "err", err)
 			break
 		}
