@@ -20,7 +20,15 @@ type ModifyAttributeRequestPayload struct {
 	// The Unique Identifier of the object. If omitted, then the ID Placeholder value is used by the server as the Unique Identifier.
 	UniqueIdentifier string `ttlv:",omitempty"`
 	// Specifies the attribute associated with the object to be modified.
-	Attribute kmip.Attribute
+	//
+	// KMIP 1.x only, replaced by CurrentAttribute and NewAttribute in KMIP 2.0.
+	Attribute kmip.Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies the existing attribute value associated with the object to be modified.
+	// It SHALL hold exactly one attribute.
+	CurrentAttribute *kmip.Attributes `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies the new value for the attribute associated with the object.
+	// It SHALL hold exactly one attribute.
+	NewAttribute *kmip.Attributes `ttlv:",version=v2.0.."`
 }
 
 func (pl *ModifyAttributeRequestPayload) Operation() kmip.Operation {
@@ -32,7 +40,9 @@ type ModifyAttributeResponsePayload struct {
 	// The Unique Identifier of the object.
 	UniqueIdentifier string
 	// The modified attribute associated with the object with the new value.
-	Attribute kmip.Attribute
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	Attribute kmip.Attribute `ttlv:",version=..v1.4"`
 }
 
 func (pl *ModifyAttributeResponsePayload) Operation() kmip.Operation {

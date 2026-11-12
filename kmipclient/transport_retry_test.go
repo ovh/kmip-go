@@ -151,6 +151,10 @@ func TestRoundTrip_LocateOfFreshObjectsNotSentAgain(t *testing.T) {
 			&payloads.LocateRequestPayload{MaximumItems: 1, Attribute: fresh},
 			&payloads.GetRequestPayload{},
 		}, 1},
+		{"KMIP 2.0 Locate on the Fresh attribute then Get", []kmip.OperationPayload{
+			&payloads.LocateRequestPayload{MaximumItems: 1, Attributes: &kmip.Attributes{Attribute: fresh}},
+			&payloads.GetRequestPayload{},
+		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			release := make(chan struct{})

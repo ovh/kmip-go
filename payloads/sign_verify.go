@@ -1,6 +1,9 @@
 package payloads
 
-import "github.com/ovh/kmip-go"
+import (
+	"github.com/ovh/kmip-go"
+	"github.com/ovh/kmip-go/ttlv"
+)
 
 func init() {
 	kmip.RegisterOperationPayload[SignRequestPayload, SignResponsePayload](kmip.OperationSign)
@@ -114,7 +117,8 @@ type SignatureVerifyResponsePayload struct {
 	// The Unique Identifier of the Managed Cryptographic Object that is the key used for the verification operation.
 	UniqueIdentifier string
 	// An Enumeration object indicating whether the signature is valid, invalid, or unknown.
-	ValidityIndicator kmip.ValidityIndicator
+	// Required in KMIP 1.x. As of KMIP 2.0, it's not returned for the non-final parts of multi-part operations.
+	ValidityIndicator kmip.ValidityIndicator `ttlv:",version=..v1.4"`
 	// The OPTIONAL recovered data (as a Byte String) for those signature algorithms where data recovery from the signature is supported.
 	Data []byte `ttlv:",omitempty"`
 	// Specifies the stream or by-parts value to be provided in subsequent calls to this operation for performing cryptographic operations.
@@ -123,4 +127,21 @@ type SignatureVerifyResponsePayload struct {
 
 func (pl *SignatureVerifyResponsePayload) Operation() kmip.Operation {
 	return kmip.OperationSignatureVerify
+}
+
+func (pl *SignatureVerifyResponsePayload) TagEncodeTTLV(e *ttlv.Encoder, tag int) {
+	if pl == nil {
+		// The handlers return a nil payload with their errors.
+		return
+	}
+	e.Struct(tag, func(e *ttlv.Encoder) {
+		e.TagAny(kmip.TagUniqueIdentifier, pl.UniqueIdentifier)
+		encodeValidityIndicator(e, pl.ValidityIndicator)
+		if pl.Data != nil {
+			e.ByteString(kmip.TagData, pl.Data)
+		}
+		if pl.CorrelationValue != nil && e.VersionIn(kmip.V1_3, nil) {
+			e.ByteString(kmip.TagCorrelationValue, pl.CorrelationValue)
+		}
+	})
 }

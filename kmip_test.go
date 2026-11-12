@@ -15,6 +15,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestExtensionInformation_WithoutVersion checks that without protocol version, the type of the encoded Extension Type
+// tells if it's the KMIP 1.x integer or the KMIP 2.0 enumeration.
+func TestExtensionInformation_WithoutVersion(t *testing.T) {
+	for name, want := range map[string]kmip.ExtensionInformation{
+		"1.x":  {ExtensionName: "ext", ExtensionTag: 0x540001, ExtensionType: 7},
+		"2.0":  {ExtensionName: "ext", ExtensionTag: 0x540001, ExtensionTypeV2: kmip.ItemTypeTextString, ExtensionDescription: "desc"},
+		"both": {ExtensionName: "ext", ExtensionType: 7, ExtensionTypeV2: kmip.ItemTypeTextString},
+		"none": {ExtensionName: "ext", ExtensionDescription: "desc"},
+	} {
+		for format, codec := range map[string]struct {
+			marshal   func(any) []byte
+			unmarshal func([]byte, any) error
+		}{
+			"TTLV": {ttlv.MarshalTTLV, ttlv.UnmarshalTTLV},
+			"XML":  {ttlv.MarshalXML, ttlv.UnmarshalXML},
+			"JSON": {ttlv.MarshalJSON, ttlv.UnmarshalJSON},
+		} {
+			t.Run(name+"/"+format, func(t *testing.T) {
+				got := kmip.ExtensionInformation{}
+				require.NoError(t, codec.unmarshal(codec.marshal(&want), &got))
+				require.Equal(t, want, got)
+			})
+		}
+	}
+}
+
 func TestEncodeDecodeRequest(t *testing.T) {
 	msg := kmip.NewRequestMessage(kmip.V1_4, &payloads.DiscoverVersionsRequestPayload{
 		ProtocolVersion: []kmip.ProtocolVersion{kmip.V1_4, kmip.V1_0},

@@ -20,7 +20,13 @@ type CreateRequestPayload struct {
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be removed from subsequent versions of the specification.
 	// Individual Attributes SHOULD be used in operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	TemplateAttribute kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, replaced by Attributes in KMIP 2.0.
+	TemplateAttribute kmip.TemplateAttribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies desired attributes to be associated with the new object.
+	Attributes *kmip.Attributes `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies all permissible Protection Storage Mask selections for the new object.
+	ProtectionStorageMasks *kmip.ProtectionStorageMasks `ttlv:",version=v2.0.."`
 }
 
 func (a *CreateRequestPayload) Operation() kmip.Operation {
@@ -37,7 +43,9 @@ type CreateResponsePayload struct {
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be removed from subsequent versions of the specification.
 	// Individual Attributes SHOULD be used in operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	Attributes *kmip.TemplateAttribute `ttlv:"TemplateAttribute"`
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	Attributes *kmip.TemplateAttribute `ttlv:"TemplateAttribute,version=..v1.4"`
 }
 
 func (a *CreateResponsePayload) Operation() kmip.Operation {

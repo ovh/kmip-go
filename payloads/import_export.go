@@ -26,6 +26,9 @@ func init() {
 type ImportRequestPayload struct {
 	// The Unique Identifier of the object to be imported.
 	UniqueIdentifier string
+	// KMIP 2.0. Determines the type of object being imported.
+	// In KMIP 1.x, the object type is given by the Object Type attribute.
+	ObjectType kmip.ObjectType `ttlv:",omitempty,version=v2.0.."`
 	// A Boolean.  If specified and true then any existing object with the same Unique Identifier SHALL be replaced by this operation.
 	// If absent or false then the operation SHALL fail if there is an existing object with the same Unique Identifier.
 	ReplaceExisting bool `ttlv:",omitempty"`
@@ -33,14 +36,24 @@ type ImportRequestPayload struct {
 	// Otherwise the server SHALL store the object as provided.
 	KeyWrapType kmip.KeyWrapType `ttlv:",omitempty"`
 	// All of the object’s Attributes.
-	Attribute []kmip.Attribute
+	//
+	// KMIP 1.x only, replaced by Attributes in KMIP 2.0.
+	Attribute []kmip.Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. All of the object’s Attributes.
+	Attributes *kmip.Attributes `ttlv:",version=v2.0.."`
 	// The object value being imported, in the same manner as the Register operation.
 	Object kmip.Object
 }
 
 func (pl *ImportRequestPayload) TagDecodeTTLV(d *ttlv.Decoder, tag int) error {
 	return d.Struct(tag, func(d *ttlv.Decoder) error {
+		// Reset the receiver, so that the optional fields from a previous decoding are not kept.
+		*pl = ImportRequestPayload{}
 		if err := d.TagAny(kmip.TagUniqueIdentifier, &pl.UniqueIdentifier); err != nil {
+			return err
+		}
+
+		if err := d.Opt(kmip.TagObjectType, &pl.ObjectType); err != nil {
 			return err
 		}
 
@@ -52,23 +65,44 @@ func (pl *ImportRequestPayload) TagDecodeTTLV(d *ttlv.Decoder, tag int) error {
 			return err
 		}
 
-		if err := d.Any(&pl.Attribute); err != nil {
+		objType, err := pl.decodeAttributes(d)
+		if err != nil {
 			return err
 		}
 
-		for i := range pl.Attribute {
-			if pl.Attribute[i].AttributeName == kmip.AttributeNameObjectType {
-				if objType, ok := pl.Attribute[i].AttributeValue.(kmip.ObjectType); ok {
-					var err error
-					if pl.Object, err = kmip.NewObjectForType(objType); err != nil {
-						return err
-					}
-					return d.Any(&pl.Object)
-				}
+		if pl.Object, err = kmip.NewObjectForType(objType); err != nil {
+			return err
+		}
+		return d.Any(&pl.Object)
+	})
+}
+
+// decodeAttributes decodes the object's attributes, and returns the type of the object being imported.
+// In KMIP 1.x, the object type is given by the Object Type attribute.
+// Without protocol version, the attributes may be in any of the two forms, or in both.
+func (pl *ImportRequestPayload) decodeAttributes(d *ttlv.Decoder) (kmip.ObjectType, error) {
+	isV1, isV2 := d.VersionIn(nil, kmip.V1_4), d.VersionIn(kmip.V2_0, nil)
+	if isV1 {
+		if err := d.Any(&pl.Attribute); err != nil {
+			return 0, err
+		}
+	}
+	if isV2 {
+		if err := d.TagAny(kmip.TagAttributes, &pl.Attributes); err != nil {
+			return 0, err
+		}
+		if !isV1 || pl.ObjectType != 0 {
+			return pl.ObjectType, nil
+		}
+	}
+	for i := range pl.Attribute {
+		if pl.Attribute[i].AttributeName == kmip.AttributeNameObjectType {
+			if objType, ok := pl.Attribute[i].AttributeValue.(kmip.ObjectType); ok {
+				return objType, nil
 			}
 		}
-		return errors.New("object type attribute not found in import request")
-	})
+	}
+	return 0, errors.New("object type attribute not found in import request")
 }
 
 // Operation returns the operation type for the ImportRequestPayload.
@@ -121,7 +155,11 @@ type ExportResponsePayload struct {
 	// The Unique Identifier of the object.
 	UniqueIdentifier string
 	// All of the object’s Attributes.
-	Attribute []kmip.Attribute
+	//
+	// KMIP 1.x only, replaced by Attributes in KMIP 2.0.
+	Attribute []kmip.Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. All of the object’s Attributes.
+	Attributes *kmip.Attributes `ttlv:",version=v2.0.."`
 	// The object value being returned, in the same manner as the Get operation.
 	Object kmip.Object
 }
@@ -133,14 +171,24 @@ func (a *ExportResponsePayload) Operation() kmip.Operation {
 
 func (pl *ExportResponsePayload) TagDecodeTTLV(d *ttlv.Decoder, tag int) error {
 	return d.Struct(tag, func(d *ttlv.Decoder) error {
+		// Reset the receiver, so that the attributes from a previous decoding are not kept.
+		*pl = ExportResponsePayload{}
 		if err := d.Any(&pl.ObjectType); err != nil {
 			return err
 		}
 		if err := d.TagAny(kmip.TagUniqueIdentifier, &pl.UniqueIdentifier); err != nil {
 			return err
 		}
-		if err := d.Any(&pl.Attribute); err != nil {
-			return err
+		// Without protocol version, the attributes may be in any of the two forms, or in both.
+		if d.VersionIn(nil, kmip.V1_4) {
+			if err := d.Any(&pl.Attribute); err != nil {
+				return err
+			}
+		}
+		if d.VersionIn(kmip.V2_0, nil) {
+			if err := d.TagAny(kmip.TagAttributes, &pl.Attributes); err != nil {
+				return err
+			}
 		}
 
 		var err error

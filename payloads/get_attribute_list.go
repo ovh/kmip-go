@@ -21,7 +21,11 @@ type GetAttributeListResponsePayload struct {
 	// The Unique Identifier of the object.
 	UniqueIdentifier string
 	// The names of the available attributes associated with the object.
-	AttributeName []kmip.AttributeName
+	//
+	// KMIP 1.x only, replaced by AttributeReference in KMIP 2.0.
+	AttributeName []kmip.AttributeName `ttlv:",version=..v1.4"`
+	// KMIP 2.0. The references of the available attributes associated with the object.
+	AttributeReference []kmip.AttributeReference `ttlv:",version=v2.0.."`
 }
 
 func (pl *GetAttributeListResponsePayload) Operation() kmip.Operation {

@@ -552,9 +552,15 @@ func applyOmitEmptyDecode(ffunc func(d *Decoder, i int, v reflect.Value) error) 
 // applyVersionRangeDecode wraps a field decoding function with version range checking.
 // When `exclusive` is true, the field shares its tag with other fields of the same struct (twin fields
 // with different version ranges), so it's always skipped when the current version is not in its range,
-// letting its twin decode the value.
-func applyVersionRangeDecode(rng versionRange, exclusive bool, ffunc func(d *Decoder, i int, v reflect.Value) error) func(d *Decoder, i int, v reflect.Value) error {
+// letting its twin decode the value. Without version, all the twins are in range: the one whose type `ty` is an
+// enumeration decodes the Enumeration values, and the other one the values of other types.
+func applyVersionRangeDecode(rng versionRange, exclusive bool, ty reflect.Type, ffunc func(d *Decoder, i int, v reflect.Value) error) func(d *Decoder, i int, v reflect.Value) error {
+	enum := isEnum(ty)
 	return func(d *Decoder, i int, v reflect.Value) error {
+		if exclusive && d.version == nil && d.Tag() == i && (d.Type() == TypeEnumeration) != enum {
+			v.SetZero()
+			return nil
+		}
 		// If the field is not for current version, consider it optional
 		// (but still accept and decode it if it's present)
 		if !d.versionIn(rng) && (d.Tag() != i || exclusive) {
@@ -629,7 +635,7 @@ func buidStructDecodeFunc(ty reflect.Type) func(d *Decoder, tag int, value refle
 			ffunc = applyOmitEmptyDecode(ffunc)
 		}
 		if info.vrange != nil {
-			ffunc = applyVersionRangeDecode(*info.vrange, tagCount[numTag] > 1, ffunc)
+			ffunc = applyVersionRangeDecode(*info.vrange, tagCount[numTag] > 1, fldT.Type, ffunc)
 		}
 		if info.setVersion {
 			ffunc = applySetVersionDecode(fldT, ffunc)

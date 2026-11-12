@@ -98,6 +98,10 @@ type QueryResponsePayload struct {
 	CapabilityInformation []kmip.CapabilityInformation `ttlv:",version=v1.3.."`
 	// Specifies a Client Registration Method that is supported by the server.
 	ClientRegistrationMethod []kmip.ClientRegistrationMethod `ttlv:",version=v1.3.."`
+	// KMIP 2.0. Specifies the values the server will use if the client omits them in factory operations requests.
+	DefaultsInformation *kmip.DefaultsInformation `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies the list of Protection Storage Mask values supported by the server.
+	ProtectionStorageMasks *kmip.ProtectionStorageMasks `ttlv:",version=v2.0.."`
 }
 
 func (pl *QueryResponsePayload) Operation() kmip.Operation {

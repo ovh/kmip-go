@@ -71,19 +71,37 @@ type RekeyKeyPairRequestPayload struct {
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be
 	// removed from subsequent versions of the specification. Individual Attributes SHOULD be used in
 	// operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	CommonTemplateAttribute *kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, replaced by CommonAttributes in KMIP 2.0.
+	CommonTemplateAttribute *kmip.TemplateAttribute `ttlv:",version=..v1.4"`
 	// Specifies templates and/or attributes that apply to the Private Key Object. Order of precedence applies.
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be
 	// removed from subsequent versions of the specification. Individual Attributes SHOULD be used in
 	//  operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	PrivateKeyTemplateAttribute *kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, replaced by PrivateKeyAttributes in KMIP 2.0.
+	PrivateKeyTemplateAttribute *kmip.TemplateAttribute `ttlv:",version=..v1.4"`
 	// Specifies templates and/or attributes that apply to the Public Key Object. Order of precedence applies.
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be
 	// removed from subsequent versions of the specification. Individual Attributes SHOULD be used in
 	// operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	PublicKeyTemplateAttribute *kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, replaced by PublicKeyAttributes in KMIP 2.0.
+	PublicKeyTemplateAttribute *kmip.TemplateAttribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies desired attributes that apply to both the Private and Public Key Objects.
+	CommonAttributes *kmip.Attributes `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies attributes that apply to the Private Key Object.
+	PrivateKeyAttributes *kmip.Attributes `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies attributes that apply to the Public Key Object.
+	PublicKeyAttributes *kmip.Attributes `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies all Protection Storage Mask selections that are permissible for the new Private Key and new Public Key objects.
+	CommonProtectionStorageMasks *kmip.ProtectionStorageMasks `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies all Protection Storage Mask selections that are permissible for the new Private Key object.
+	PrivateProtectionStorageMasks *kmip.ProtectionStorageMasks `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies all Protection Storage Mask selections that are permissible for the new Public Key object.
+	PublicProtectionStorageMasks *kmip.ProtectionStorageMasks `ttlv:",version=v2.0.."`
 }
 
 func (a *RekeyKeyPairRequestPayload) Operation() kmip.Operation {
@@ -102,14 +120,18 @@ type RekeyKeyPairResponsePayload struct {
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and
 	// MAY be removed from subsequent versions of the specification. Individual Attributes SHOULD be
 	// used in operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	PrivateKeyTemplateAttribute *kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	PrivateKeyTemplateAttribute *kmip.TemplateAttribute `ttlv:",version=..v1.4"`
 	// An OPTIONAL list of attributes, for the Public Key Object, with values that were not specified in the request,
 	// but have been implicitly set by the key management server.
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be
 	// removed from subsequent versions of the specification. Individual Attributes SHOULD be used in operations
 	// which currently support use of a Name within a Template-Attribute to reference a Template.
-	PublicKeyTemplateAttribute *kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	PublicKeyTemplateAttribute *kmip.TemplateAttribute `ttlv:",version=..v1.4"`
 }
 
 func (a *RekeyKeyPairResponsePayload) Operation() kmip.Operation {

@@ -189,7 +189,16 @@ func (ul UsageLimits) Equals(other *UsageLimits) bool {
 type ExtensionInformation struct {
 	ExtensionName string
 	ExtensionTag  int32 `ttlv:",omitempty"`
-	ExtensionType int32 `ttlv:",omitempty"`
+	// Extension Type is an integer in KMIP 1.x.
+	ExtensionType int32 `ttlv:",omitempty,version=..v1.4"`
+	// Extension Type is an Item Type enumeration as of KMIP 2.0.
+	ExtensionTypeV2 ItemType `ttlv:"ExtensionType,omitempty,version=v2.0.."`
+
+	// KMIP 2.0.
+	ExtensionEnumeration        int32  `ttlv:",omitempty,version=v2.0.."`
+	ExtensionAttribute          *bool  `ttlv:",version=v2.0.."`
+	ExtensionParentStructureTag int32  `ttlv:",omitempty,version=v2.0.."`
+	ExtensionDescription        string `ttlv:",omitempty,version=v2.0.."`
 }
 
 type X_509CertificateIdentifier struct {
@@ -239,8 +248,10 @@ type RNGParameters struct {
 
 type ProfileInformation struct {
 	ProfileName ProfileName
-	ServerURI   string `ttlv:",omitempty"`
-	ServerPort  int32  `ttlv:",omitempty"`
+	// KMIP 2.0.
+	ProfileVersion *ProfileVersion `ttlv:",version=v2.0.."`
+	ServerURI      string          `ttlv:",omitempty"`
+	ServerPort     int32           `ttlv:",omitempty"`
 }
 
 type ValidationInformation struct {
@@ -267,6 +278,8 @@ type CapabilityInformation struct {
 	DestroyAction           DestroyAction      `ttlv:",omitempty"`
 	ShreddingAlgorithm      ShreddingAlgorithm `ttlv:",omitempty"`
 	RNGMode                 RNGMode            `ttlv:",omitempty"`
+	// KMIP 2.0.
+	QuantumSafeCapability *bool `ttlv:",version=v2.0.."`
 }
 
 // DerivationParameters contains the parameters needed by the specified derivation method.
@@ -284,4 +297,29 @@ type DerivationParameters struct {
 	Salt []byte `ttlv:",omitempty"`
 	// The number of iterations to be performed for key derivation functions that support iteration count.
 	IterationCount int32 `ttlv:",omitempty"`
+}
+
+// KMIP 2.0.
+
+// ProtectionStorageMasks is an ordered collection of Protection Storage Mask selections acceptable to the client.
+// The server MAY use any of them, but SHALL return an error if none can be satisfied in its entirety (all bits match).
+type ProtectionStorageMasks struct {
+	ProtectionStorageMask []ProtectionStorageMask
+}
+
+// ProfileVersion is the version of a profile.
+type ProfileVersion struct {
+	ProfileVersionMajor int32
+	ProfileVersionMinor int32
+}
+
+// DefaultsInformation holds the values that the server will use if the client omits them in factory operations requests.
+type DefaultsInformation struct {
+	ObjectDefaults []ObjectDefaults
+}
+
+// ObjectDefaults holds the attributes and their values the server will use by default for an object type.
+type ObjectDefaults struct {
+	ObjectType ObjectType
+	Attributes Attributes
 }

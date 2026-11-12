@@ -70,7 +70,11 @@ type LocateRequestPayload struct {
 	// An Enumeration object that indicates the object group member type.
 	ObjectGroupMember kmip.ObjectGroupMember `ttlv:",omitempty,version=v1.1.."`
 	// Specifies an attribute and its value(s) that are REQUIRED to match those in a candidate object (according to the matching rules defined above).
-	Attribute []kmip.Attribute
+	//
+	// KMIP 1.x only, replaced by Attributes in KMIP 2.0.
+	Attribute []kmip.Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies the attributes and their values that are REQUIRED to match those in a candidate object.
+	Attributes *kmip.Attributes `ttlv:",version=v2.0.."`
 }
 
 func (a *LocateRequestPayload) Operation() kmip.Operation {
