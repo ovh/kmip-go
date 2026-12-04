@@ -280,3 +280,24 @@ func (s *TtlvDecodingSuite) TestDecodeStruct() {
 	s.Equal(uint32(254), a)
 	s.Equal(int32(255), b)
 }
+
+func (s *TtlvDecodingSuite) TestDecodeStructMalformedNestedValue() {
+	for _, tc := range []struct {
+		name, in, err string
+	}{
+		// Structure holding an Integer header declaring 4 bytes, without its value
+		{"value", "42 00 20 | 01 | 00 00 00 08 | 42 00 05 | 02 | 00 00 00 04", "TTLV value too short"},
+		// Structure holding only 4 bytes of an Integer header
+		{"header", "42 00 20 | 01 | 00 00 00 04 | 42 00 05 02 | 00 00 00 00", "TTLV header too short"},
+	} {
+		s.Run(tc.name, func() {
+			dec := decodeHex(tc.in)
+			err := dec.Struct(0x420020, func(r reader) error {
+				_, err := r.Integer(0x420005)
+				return err
+			})
+			s.Error(err)
+			s.Contains(err.Error(), tc.err)
+		})
+	}
+}

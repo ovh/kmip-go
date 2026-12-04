@@ -284,7 +284,12 @@ func (dec *ttlvReader) Struct(tag int, f func(reader) error) error {
 	if err := dec.assertType(TypeStructure, tag); err != nil {
 		return err
 	}
-	if err := f(&ttlvReader{buf: dec.value()}); err != nil {
+	// Validate the first nested value, the next ones are validated by Next.
+	child, err := newTTLVReader(dec.value())
+	if err != nil {
+		return err
+	}
+	if err := f(child); err != nil {
 		return err
 	}
 	return dec.Next()
