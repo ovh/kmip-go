@@ -139,7 +139,8 @@ func TestRegister_PrivateKey_RSA(t *testing.T) {
 				//TODO: Check attributes name and cryptographic usage mask
 				data, err := k.RSA()
 				require.NoError(t, err)
-				require.EqualValues(t, rsaKey, data)
+				// Equal ignores the internal state of the keys (ie: the FIPS precomputed values), which may differ.
+				require.True(t, rsaKey.Equal(data), "the private keys differ")
 				return &payloads.RegisterResponsePayload{UniqueIdentifier: "foobar"}, nil
 			}))
 
