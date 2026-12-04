@@ -42,15 +42,15 @@ type TerminateHook func(context.Context)
 // hooks for connect and terminate events, allowing customization of behavior when a client
 // connects or disconnects.
 type Server struct {
-	listener       net.Listener
-	handler        RequestHandler
-	logger         *slog.Logger
-	ctx            context.Context
-	cancel         func()
-	recvCtx        context.Context
-	recvCancel     func()
-	wg             *sync.WaitGroup
-	onConnect      ConnectHook
+	listener         net.Listener
+	handler          RequestHandler
+	logger           *slog.Logger
+	ctx              context.Context
+	cancel           func()
+	recvCtx          context.Context
+	recvCancel       func()
+	wg               *sync.WaitGroup
+	onConnect        ConnectHook
 	onClose          TerminateHook
 	maxMessageSize   int
 	handshakeTimeout time.Duration
@@ -94,14 +94,14 @@ func NewServer(listener net.Listener, handler RequestHandler) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	recvCtx, recvCancel := context.WithCancel(context.Background())
 	return &Server{
-		listener:       listener,
-		handler:        handler,
-		logger:         slog.Default(),
-		ctx:            ctx,
-		cancel:         cancel,
-		recvCtx:        recvCtx,
-		recvCancel:     recvCancel,
-		wg:             new(sync.WaitGroup),
+		listener:         listener,
+		handler:          handler,
+		logger:           slog.Default(),
+		ctx:              ctx,
+		cancel:           cancel,
+		recvCtx:          recvCtx,
+		recvCancel:       recvCancel,
+		wg:               new(sync.WaitGroup),
 		maxMessageSize:   ttlv.DefaultMaxMessageSize,
 		handshakeTimeout: DefaultHandshakeTimeout,
 	}

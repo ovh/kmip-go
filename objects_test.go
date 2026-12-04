@@ -321,6 +321,21 @@ func TestPublicKey_ECDSA(t *testing.T) {
 	})
 }
 
+// requireRSAPrivateKeyEqual checks that actual is an RSA private key with the same values N, E, D, P and Q as
+// expected. The keys can't be compared byte for byte: their internal precomputed state may differ.
+func requireRSAPrivateKeyEqual(t *testing.T, expected *rsa.PrivateKey, actual any) {
+	t.Helper()
+	key, ok := actual.(*rsa.PrivateKey)
+	require.True(t, ok, "expected an *rsa.PrivateKey, got %T", actual)
+	require.Zero(t, expected.N.Cmp(key.N), "N differs")
+	require.Equal(t, expected.E, key.E, "E differs")
+	require.Zero(t, expected.D.Cmp(key.D), "D differs")
+	require.Len(t, key.Primes, len(expected.Primes), "the number of primes differs")
+	for i := range expected.Primes {
+		require.Zero(t, expected.Primes[i].Cmp(key.Primes[i]), "prime %d differs", i)
+	}
+}
+
 func TestPrivateKey_RSA(t *testing.T) {
 	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
 	t.Run("pkcs1", func(t *testing.T) {
@@ -333,10 +348,10 @@ func TestPrivateKey_RSA(t *testing.T) {
 		}}
 		pub, err := pkey.RSA()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, pub)
+		requireRSAPrivateKeyEqual(t, rsaKey, pub)
 		cryptoKey, err := pkey.CryptoPrivateKey()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, cryptoKey)
+		requireRSAPrivateKeyEqual(t, rsaKey, cryptoKey)
 	})
 
 	t.Run("pkcs8", func(t *testing.T) {
@@ -349,10 +364,10 @@ func TestPrivateKey_RSA(t *testing.T) {
 		}}
 		pub, err := pkey.RSA()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, pub)
+		requireRSAPrivateKeyEqual(t, rsaKey, pub)
 		cryptoKey, err := pkey.CryptoPrivateKey()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, cryptoKey)
+		requireRSAPrivateKeyEqual(t, rsaKey, cryptoKey)
 	})
 
 	t.Run("transparent", func(t *testing.T) {
@@ -371,10 +386,10 @@ func TestPrivateKey_RSA(t *testing.T) {
 		}}
 		pub, err := pkey.RSA()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, pub)
+		requireRSAPrivateKeyEqual(t, rsaKey, pub)
 		cryptoKey, err := pkey.CryptoPrivateKey()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, cryptoKey)
+		requireRSAPrivateKeyEqual(t, rsaKey, cryptoKey)
 	})
 }
 

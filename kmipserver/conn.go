@@ -91,7 +91,7 @@ func (c *conn) terminate(err error) error {
 		return nil
 	}
 	c.logger.Debug("Terminating connection")
-	c.cancel(err) // Cancel the server context
+	c.cancel(err)           // Cancel the server context
 	return c.stream.Close() // Close the connection
 }
 
