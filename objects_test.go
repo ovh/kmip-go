@@ -333,10 +333,11 @@ func TestPrivateKey_RSA(t *testing.T) {
 		}}
 		pub, err := pkey.RSA()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, pub)
+		// Equal ignores the internal state of the keys (ie: the FIPS precomputed values), which may differ.
+		require.True(t, rsaKey.Equal(pub), "the private keys differ")
 		cryptoKey, err := pkey.CryptoPrivateKey()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, cryptoKey)
+		require.True(t, rsaKey.Equal(cryptoKey), "the private keys differ")
 	})
 
 	t.Run("pkcs8", func(t *testing.T) {
@@ -349,10 +350,11 @@ func TestPrivateKey_RSA(t *testing.T) {
 		}}
 		pub, err := pkey.RSA()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, pub)
+		// Equal ignores the internal state of the keys (ie: the FIPS precomputed values), which may differ.
+		require.True(t, rsaKey.Equal(pub), "the private keys differ")
 		cryptoKey, err := pkey.CryptoPrivateKey()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, cryptoKey)
+		require.True(t, rsaKey.Equal(cryptoKey), "the private keys differ")
 	})
 
 	t.Run("transparent", func(t *testing.T) {
@@ -371,10 +373,11 @@ func TestPrivateKey_RSA(t *testing.T) {
 		}}
 		pub, err := pkey.RSA()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, pub)
+		// Equal ignores the internal state of the keys (ie: the FIPS precomputed values), which may differ.
+		require.True(t, rsaKey.Equal(pub), "the private keys differ")
 		cryptoKey, err := pkey.CryptoPrivateKey()
 		require.NoError(t, err)
-		require.EqualValues(t, rsaKey, cryptoKey)
+		require.True(t, rsaKey.Equal(cryptoKey), "the private keys differ")
 	})
 }
 
