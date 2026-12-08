@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"io"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +23,50 @@ import (
 func TestServerConnection(t *testing.T) {
 	client := kmiptest.NewClientAndServer(t, kmipserver.NewBatchExecutor())
 	require.Equal(t, kmip.V1_4, client.Version())
+}
+
+// startTLSServer starts a server with the given handshake timeout, and returns it with its address.
+func startTLSServer(t *testing.T, handshakeTimeout time.Duration) (*kmipserver.Server, string) {
+	certPEM, keyPEM, err := kmiptest.GenerateSelfSignedCertPEM()
+	require.NoError(t, err)
+	ln, addr := kmiptest.ListenWithCert(t, certPEM, keyPEM)
+	srv := kmipserver.NewServer(ln, kmipserver.NewBatchExecutor()).WithHandshakeTimeout(handshakeTimeout)
+	go func() { _ = srv.Serve() }()
+	return srv, addr
+}
+
+func TestServerHandshakeTimeout(t *testing.T) {
+	srv, addr := startTLSServer(t, 100*time.Millisecond)
+	t.Cleanup(func() { _ = srv.Shutdown() })
+
+	// A client which never starts the TLS handshake is disconnected.
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = conn.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestServerShutdownWithPendingHandshake(t *testing.T) {
+	srv, addr := startTLSServer(t, -1)
+
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer conn.Close()
+	time.Sleep(50 * time.Millisecond)
+
+	// The pending handshake is canceled when the shutdown is forced.
+	done := make(chan struct{})
+	go func() {
+		_ = srv.Shutdown()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Shutdown is blocked by a pending TLS handshake")
+	}
 }
 
 func TestServerRequest(t *testing.T) {
