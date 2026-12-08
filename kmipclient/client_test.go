@@ -2,6 +2,7 @@ package kmipclient_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"os"
@@ -455,4 +456,22 @@ func TestWithDialerUnsafe(t *testing.T) {
 
 	assert.True(t, called)
 	assert.ErrorIs(t, err, retErr)
+}
+
+func TestDial_TlsConfigNotModified(t *testing.T) {
+	addr, ca := kmiptest.NewServer(t, kmipserver.NewBatchExecutor())
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+
+	client, err := kmipclient.Dial(addr,
+		kmipclient.WithTlsConfig(cfg),
+		kmipclient.WithRootCAPem([]byte(ca)),
+		kmipclient.WithServerName("127.0.0.1"),
+	)
+	require.NoError(t, err)
+	require.NoError(t, client.Close())
+
+	// The CA and server name given for this client must not leak into the caller's config.
+	require.Nil(t, cfg.RootCAs)
+	require.Empty(t, cfg.Certificates)
+	require.Empty(t, cfg.ServerName)
 }

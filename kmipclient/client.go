@@ -76,8 +76,18 @@ type opts struct {
 }
 
 func (o *opts) tlsConfig() (*tls.Config, error) {
-	cfg := o.tlsCfg
-	if cfg == nil {
+	var cfg *tls.Config
+	if o.tlsCfg != nil {
+		// Work on a copy, so that the options don't leak into the caller's config, or into the next clients using it.
+		// The copy is shallow: the slices and the certificate pool modified below are still the caller's ones, so
+		// they are copied too, else a client would trust the CAs of another, or present its certificate.
+		cfg = o.tlsCfg.Clone()
+		cfg.Certificates = slices.Clone(cfg.Certificates)
+		cfg.CipherSuites = slices.Clone(cfg.CipherSuites)
+		if cfg.RootCAs != nil {
+			cfg.RootCAs = cfg.RootCAs.Clone()
+		}
+	} else {
 		cfg = &tls.Config{
 			MinVersion: tls.VersionTLS12, // As required by KMIP 1.4 spec
 		}
