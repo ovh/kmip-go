@@ -374,11 +374,17 @@ func (s *JsonDecodingSuite) TestDecodeDateTimeHex() {
 }
 
 func (s *JsonDecodingSuite) TestDecodeInterval() {
-	data := `{"tag": "0x420020", "type": "Interval", "value": 864000}`
-	r := s.newReader(data)
-	n, err := r.Interval(0x420020)
-	s.NoError(err)
-	s.EqualValues(10*24*time.Hour, n)
+	// An Interval is a number of seconds, however it is written.
+	for _, data := range []string{
+		`{"tag": "0x420020", "type": "Interval", "value": 864000}`,
+		`{"tag": "0x420020", "type": "Interval", "value": "864000"}`,
+		`{"tag": "0x420020", "type": "Interval", "value": "0xD2F00"}`,
+	} {
+		r := s.newReader(data)
+		n, err := r.Interval(0x420020)
+		s.NoError(err, data)
+		s.EqualValues(10*24*time.Hour, n, data)
+	}
 }
 
 func (s *JsonDecodingSuite) TestDecodeStruct() {

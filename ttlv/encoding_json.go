@@ -535,7 +535,7 @@ func (j *jsonReader) Interval(tag int) (time.Duration, error) {
 		if parsed > math.MaxInt64 {
 			return 0, Errorf("integer is out of bound")
 		}
-		return time.Duration(parsed), j.Next()
+		return time.Duration(parsed) * time.Second, j.Next()
 	default:
 		return 0, Errorf("Invalid interval value %q", val)
 	}
