@@ -151,13 +151,13 @@ func (enc *xmlWriter) Bitmask(bitmasktag, tag int, value int32) {
 type xmlReader struct {
 	r    *xml.Decoder
 	elem *xml.StartElement
+	// depth is the number of structures holding the values read by the reader. The XML messages are read as
+	// they are parsed, so their nesting is checked as the structures are read or skipped.
+	depth int
 }
 
 func newXMLReaderFromDecoder(r *xml.Decoder) (*xmlReader, error) {
-	dec := &xmlReader{
-		r,
-		nil,
-	}
+	dec := &xmlReader{r: r}
 	if err := dec.Next(); err != nil {
 		return nil, err
 	}
@@ -168,12 +168,57 @@ func newXMLReader(data []byte) (*xmlReader, error) {
 	return newXMLReaderFromDecoder(xml.NewDecoder(bytes.NewReader(data)))
 }
 
+// Next skips the current value, along with the values nested in it, and moves to the next one.
 func (dec *xmlReader) Next() error {
-	if ty := dec.Type(); ty != Type(0) && ty != TypeStructure {
-		if err := dec.r.Skip(); err != nil {
+	if dec.elem != nil {
+		// Stepping into an unread structure instead would hand its values to the parent, as if they
+		// were the siblings of the structure.
+		if err := dec.skip(); err != nil {
 			return err
 		}
 	}
+	return dec.advance()
+}
+
+// skip reads the current element up to its end element, checking the nesting of the structures it holds.
+func (dec *xmlReader) skip() error {
+	structs := dec.depth
+	// Whether each of the elements being skipped is a structure, from the outermost one.
+	open := []bool{}
+	elem := dec.elem
+	for {
+		if elem != nil {
+			isStruct := (&xmlReader{elem: elem}).Type() == TypeStructure
+			if isStruct {
+				if structs >= MaxNestingDepth {
+					return Errorf("XML structures nested deeper than %d levels", MaxNestingDepth)
+				}
+				structs++
+			}
+			open = append(open, isStruct)
+		}
+		tok, err := dec.r.Token()
+		if err != nil {
+			return err
+		}
+		elem = nil
+		switch tok := tok.(type) {
+		case xml.StartElement:
+			elem = &tok
+		case xml.EndElement:
+			if open[len(open)-1] {
+				structs--
+			}
+			open = open[:len(open)-1]
+			if len(open) == 0 {
+				return nil
+			}
+		}
+	}
+}
+
+// advance moves to the next value, once the current one has been read up to its end element.
+func (dec *xmlReader) advance() error {
 	for {
 		tok, err := dec.r.Token()
 		if err != nil {
@@ -249,8 +294,8 @@ func (dec *xmlReader) Type() Type {
 			if ty, ok := typeFromName(attr.Value); ok {
 				return ty
 			}
-			//TODO: return error
-			panic("Invalid type")
+			// Rejected by assertType
+			return typeInvalid
 		}
 	}
 	return TypeStructure
@@ -346,7 +391,11 @@ func (dec *xmlReader) Struct(tag int, f func(reader) error) error {
 	if err := dec.assertType(TypeStructure, tag); err != nil {
 		return err
 	}
-	subDec := xmlReader{dec.r, nil}
+	// The decoders recurse on the structures.
+	if dec.depth >= MaxNestingDepth {
+		return Errorf("XML structures nested deeper than %d levels", MaxNestingDepth)
+	}
+	subDec := xmlReader{r: dec.r, depth: dec.depth + 1}
 	if err := subDec.Next(); err != nil {
 		return err
 	}
@@ -354,11 +403,18 @@ func (dec *xmlReader) Struct(tag int, f func(reader) error) error {
 		return err
 	}
 	for subDec.elem != nil {
+		// The decoders read a tag of 0 as the end of the structure, so an element whose tag cannot be
+		// read would silently drop itself and every sibling after it. An element with a readable tag
+		// is simply one the callback chose not to consume, which a newer version may well send.
+		if subDec.Tag() == 0 {
+			return Errorf("unreadable tag %q in the XML structure", subDec.rawTag())
+		}
 		if err := subDec.Next(); err != nil {
 			return err
 		}
 	}
-	return dec.Next()
+	// The sub reader has read the structure up to its end element.
+	return dec.advance()
 }
 
 func (dec *xmlReader) TextString(tag int) (string, error) {

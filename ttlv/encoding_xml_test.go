@@ -2,9 +2,11 @@ package ttlv
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -343,4 +345,120 @@ func (s *XmlDecodingSuite) TestDecodeBitmask() {
 	bm, err = r.Bitmask(0, 0x420004)
 	s.NoError(err)
 	s.Equal(int32(1|2|4), bm)
+}
+
+func TestXmlDecodingMalformed(t *testing.T) {
+	for _, in := range []string{
+		`<TTLV tag="0x420020" type="Bogus" value="1"/>`,
+		`<TTLV tag="0x420020"><TTLV tag="0x420021" type="Bogus" value="1"/></TTLV>`,
+		// An element whose tag cannot be read ends the structure for the decoders: it must be
+		// rejected, rather than silently dropping the siblings which follow.
+		`<TTLV tag="0x420020"><TTLV type="Integer" value="7"/><TTLV tag="0x420005" type="Integer" value="9"/></TTLV>`,
+		`<TTLV tag="0x420020"><TTLV tag="Bogus" type="Integer" value="7"/><TTLV tag="0x420005" type="Integer" value="9"/></TTLV>`,
+	} {
+		t.Run(in, func(t *testing.T) {
+			var v Value
+			require.Error(t, UnmarshalXML([]byte(in), &v))
+		})
+	}
+}
+
+// TestXmlDecodingSkipsUnreadStructures checks that the structures left unread, by a decoder or by Next, are
+// skipped as a whole: their values must not be read as the siblings of the structure.
+func TestXmlDecodingSkipsUnreadStructures(t *testing.T) {
+	data := []byte(`<TTLV tag="0x420001">
+		<TTLV tag="0x420002">
+			<TTLV tag="0x420003" type="Integer" value="3"/>
+			<TTLV tag="0x420004"><TTLV tag="0x420005" type="Integer" value="5"/></TTLV>
+			<TTLV tag="0x420006" type="Integer" value="6"/>
+		</TTLV>
+		<TTLV tag="0x420007" type="Integer" value="7"/>
+	</TTLV>`)
+
+	t.Run("left unread by the decoder", func(t *testing.T) {
+		dec, err := NewXMLDecoder(data)
+		require.NoError(t, err)
+		var three, seven int32
+		err = dec.Struct(0x420001, func(d *Decoder) error {
+			err := d.Struct(0x420002, func(d *Decoder) (err error) {
+				three, err = d.Integer(0x420003)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			seven, err = d.Integer(0x420007)
+			return err
+		})
+		require.NoError(t, err)
+		require.Equal(t, int32(3), three)
+		require.Equal(t, int32(7), seven)
+	})
+
+	t.Run("skipped by Next", func(t *testing.T) {
+		dec, err := NewXMLDecoder(data)
+		require.NoError(t, err)
+		var six int32
+		err = dec.Struct(0x420001, func(d *Decoder) error {
+			return d.Struct(0x420002, func(d *Decoder) (err error) {
+				if _, err := d.Integer(0x420003); err != nil {
+					return err
+				}
+				if err := d.Next(); err != nil {
+					return err
+				}
+				six, err = d.Integer(0x420006)
+				return err
+			})
+		})
+		require.NoError(t, err)
+		require.Equal(t, int32(6), six)
+	})
+}
+
+func TestXmlDecodingNestingDepth(t *testing.T) {
+	nested := func(depth int) []byte {
+		return []byte(strings.Repeat(`<TTLV tag="0x420020">`, depth) + strings.Repeat(`</TTLV>`, depth))
+	}
+	var v Value
+	require.NoError(t, UnmarshalXML(nested(MaxNestingDepth), &v))
+	err := UnmarshalXML(nested(MaxNestingDepth+1), &v)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "nested deeper")
+
+	// The limit applies to the whole message, including the structures left unread.
+	readFirst := func(depth int) error {
+		dec, err := NewXMLDecoder([]byte(`<TTLV tag="0x420001"><TTLV tag="0x420002" type="Integer" value="1"/>` +
+			string(nested(depth)) + `</TTLV>`))
+		require.NoError(t, err)
+		return dec.Struct(0x420001, func(d *Decoder) error {
+			_, err := d.Integer(0x420002)
+			return err
+		})
+	}
+	require.NoError(t, readFirst(MaxNestingDepth-1))
+	err = readFirst(MaxNestingDepth)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "nested deeper")
+}
+
+func TestXmlDecodingEmptyBigInteger(t *testing.T) {
+	data := []byte(`<TTLV tag="0x420020" type="BigInteger" value=""/>`)
+	var v Value
+	require.Error(t, UnmarshalXML(data, &v))
+
+	dec, err := NewXMLDecoder(data)
+	require.NoError(t, err)
+	var n big.Int
+	require.NotPanics(t, func() { err = dec.TagAny(0x420020, &n) })
+	require.Error(t, err)
+}
+
+func TestEncodeNilBigInteger(t *testing.T) {
+	v := Value{Tag: 0x420020, Value: (*big.Int)(nil)}
+	require.NotPanics(t, func() {
+		_ = MarshalTTLV(v)
+		_ = MarshalXML(v)
+		_ = MarshalJSON(v)
+	})
 }

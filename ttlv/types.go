@@ -21,6 +21,9 @@ const (
 	TypeInterval
 )
 
+// typeInvalid is returned by the text readers for a value with an unknown type name.
+const typeInvalid Type = 0xFF
+
 func (ty Type) String() string {
 	if n, ok := typesName[ty]; ok {
 		return n

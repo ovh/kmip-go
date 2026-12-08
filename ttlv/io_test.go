@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,40 @@ type nopCloser struct {
 }
 
 func (nopCloser) Close() error { return nil }
+
+// bufferSpy serves a fixed payload and records the largest buffer Recv asked it to fill, which is the
+// size of the buffer Recv has allocated so far.
+type bufferSpy struct {
+	data    []byte
+	largest int
+}
+
+func (s *bufferSpy) Read(p []byte) (int, error) {
+	s.largest = max(s.largest, len(p))
+	if len(s.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.data)
+	s.data = s.data[n:]
+	return n, nil
+}
+
+func (s *bufferSpy) Write(p []byte) (int, error) { return len(p), nil }
+
+func TestStream_Recv_HeaderAnnouncingAHugeMessage(t *testing.T) {
+	// A header alone, announcing a 1 GB value which is never sent.
+	header := []byte{0x42, 0x00, 0x78, byte(TypeStructure), 0x40, 0x00, 0x00, 0x00}
+
+	for _, maxSize := range []int{0, -1, DefaultMaxMessageSize} {
+		spy := &bufferSpy{data: header}
+		stream := NewStream(nopCloser{spy}, maxSize)
+		var out Value
+		// The message is never completed, so Recv ends on the stream rather than on the header.
+		require.Error(t, stream.Recv(&out))
+		// The announced size must not have been allocated, even with no max size to reject it.
+		assert.Less(t, spy.largest, 1<<20, "max size %d", maxSize)
+	}
+}
 
 func TestStream_Recv_MaxMessageSize(t *testing.T) {
 	// Build a valid TTLV message: tag(3 bytes) + type(1 byte) + length(4 bytes) + value
@@ -54,4 +89,18 @@ func TestStream_Recv_MaxMessageSize(t *testing.T) {
 		err := stream.Recv(&out)
 		require.NoError(t, err)
 	})
+}
+
+func TestStream_Recv_LargeMessageInChunks(t *testing.T) {
+	enc := NewTTLVEncoder()
+	enc.ByteString(0x42007c, bytes.Repeat([]byte{0xAB}, 100_000))
+	data := enc.Bytes()
+
+	stream := NewStream(nopCloser{struct {
+		io.Reader
+		io.Writer
+	}{iotest.HalfReader(bytes.NewReader(data)), io.Discard}}, 0)
+	var out Value
+	require.NoError(t, stream.Recv(&out))
+	require.Len(t, out.Value, 100_000)
 }

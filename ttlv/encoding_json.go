@@ -228,8 +228,35 @@ func newJSONReader(data []byte) (*jsonReader, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
+	if err := checkJSONNesting(v, 0); err != nil {
+		return nil, err
+	}
 	r.value = append(r.value, v)
 	return r, nil
+}
+
+// checkJSONNesting checks that the structures of a JSON message are not nested deeper than MaxNestingDepth,
+// those which are never read included, as validateTTLV does for the binary messages. depth is the number of
+// structures holding v.
+func checkJSONNesting(v any, depth int) error {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	children, ok := obj["value"].([]any)
+	if !ok {
+		// Not a structure.
+		return nil
+	}
+	if depth >= MaxNestingDepth {
+		return Errorf("JSON structures nested deeper than %d levels", MaxNestingDepth)
+	}
+	for _, child := range children {
+		if err := checkJSONNesting(child, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Next implements reader.
@@ -250,12 +277,18 @@ func (j *jsonReader) getMap() map[string]any {
 	if j.current != nil {
 		return j.current
 	}
-	j.current = j.value[0].(map[string]any)
+	// A value which is not an object returns nil rather than panicking. Struct rejects such a value
+	// before it is read, as Tag reports it as the end of the structure.
+	j.current, _ = j.value[0].(map[string]any)
 	return j.current
 }
 
 // Type implements reader.
 func (j *jsonReader) Type() Type {
+	if len(j.value) > 0 && j.getMap() == nil {
+		// Rejected by assertType
+		return typeInvalid
+	}
 	//TODO: Check that type is a string, and return error if not
 	typ, _ := j.getMap()["type"].(string)
 	if typ == "" {
@@ -264,8 +297,8 @@ func (j *jsonReader) Type() Type {
 	if ty, ok := typeFromName(typ); ok {
 		return ty
 	}
-	//TODO: return error
-	panic("Invalid type")
+	// Rejected by assertType
+	return typeInvalid
 }
 
 // Tag implements reader.
@@ -525,6 +558,10 @@ func (j *jsonReader) Interval(tag int) (time.Duration, error) {
 		if err != nil {
 			return 0, err
 		}
+		// An Interval is an unsigned 32 bits number of seconds
+		if n < 0 || n > math.MaxUint32 {
+			return 0, Errorf("interval is out of bound")
+		}
 		return time.Duration(n) * time.Second, j.Next()
 	case string:
 		parsed, err := parseUint(val, 32)
@@ -549,6 +586,13 @@ func (j *jsonReader) Struct(tag int, f func(reader) error) error {
 	st, ok := j.getValue().([]any)
 	if !ok {
 		return Errorf("Invalid structure data layout")
+	}
+	// The decoders read a tag of 0 as the end of the structure, so a value whose tag cannot be read,
+	// including a value which is not an object, would silently drop itself and every sibling after it.
+	for i, value := range st {
+		if (&jsonReader{value: []any{value}}).Tag() == 0 {
+			return Errorf("value %d of the JSON structure has no readable tag", i)
+		}
 	}
 	if err := f(&jsonReader{value: st}); err != nil {
 		return err
