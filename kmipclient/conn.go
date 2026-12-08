@@ -198,34 +198,40 @@ func (c *conn) writeloop() {
 //   - msg - The KMIP request message to be sent.
 //
 // Returns:
+//   - Whether the request may have reached the server, even if an error is returned.
 //   - An error if the connection is unavailable, the send operation fails, or the context is canceled.
-func (c *conn) send(ctx context.Context, msg *kmip.RequestMessage) error {
+func (c *conn) send(ctx context.Context, msg *kmip.RequestMessage) (mayBeSent bool, err error) {
 	if err := c.checkAvailable(ctx); err != nil {
-		return err
+		return false, err
 	}
 	tx := c.tx.Load().(chan txMsg)
-	errCh := make(chan error)
+	// Buffered, so that the write loop doesn't block on an error when send has already returned.
+	errCh := make(chan error, 1)
 	select {
 	case tx <- txMsg{msg: msg, err: errCh}:
+		// From here on, the write loop may write the request: it may have reached the server, even if the write
+		// fails. A failed write doesn't tell how much of the request was delivered: a net.Conn may report an error
+		// after writing all the bytes, and a tls.Conn doesn't count the record whose write failed, even if it was
+		// delivered whole.
 		select {
 		case err := <-errCh:
-			return err
+			return true, err
 		case <-c.ctx.Done():
 			// No need to close the client as c.ctx is canceled only when client is closed
-			return context.Cause(c.ctx)
+			return true, context.Cause(c.ctx)
 		case <-ctx.Done():
 			// Close client as the request may have been sent already
 			_ = c.terminate(io.ErrClosedPipe)
-			return ctx.Err()
+			return true, ctx.Err()
 		}
 	case <-c.ctx.Done():
 		close(errCh)
 		// No need to close the client as c.ctx is canceled only when client is closed
-		return context.Cause(c.ctx)
+		return false, context.Cause(c.ctx)
 	case <-ctx.Done():
 		close(errCh)
 		// No need to close the client as the request has not been sent yet
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 }
 
@@ -257,15 +263,4 @@ func (c *conn) recv(ctx context.Context) (*kmip.ResponseMessage, error) {
 		_ = c.terminate(io.ErrClosedPipe)
 		return nil, ctx.Err()
 	}
-}
-
-// roundtrip sends a KMIP request message over the connection and waits for the corresponding response.
-// It first transmits the provided RequestMessage using the send method, and if successful, receives
-// the ResponseMessage using the recv method. If an error occurs during sending or receiving, it returns
-// the error. The context parameter allows for cancellation and timeout control of the operation.
-func (c *conn) roundtrip(ctx context.Context, msg *kmip.RequestMessage) (*kmip.ResponseMessage, error) {
-	if err := c.send(ctx, msg); err != nil {
-		return nil, err
-	}
-	return c.recv(ctx)
 }
