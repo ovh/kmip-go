@@ -105,6 +105,20 @@ func TestEnums(t *testing.T) {
 
 	t.Run("MaskGenerator", func(t *testing.T) { testEnum[MaskGenerator](t) })
 
+	t.Run("AsynchronousIndicator", func(t *testing.T) { testEnum[AsynchronousIndicator](t) })
+
+	t.Run("NISTKeyType", func(t *testing.T) { testEnum[NISTKeyType](t) })
+
+	t.Run("ProtectionLevel", func(t *testing.T) { testEnum[ProtectionLevel](t) })
+
+	t.Run("TicketType", func(t *testing.T) { testEnum[TicketType](t) })
+
+	t.Run("EndpointRole", func(t *testing.T) { testEnum[EndpointRole](t) })
+
+	t.Run("AdjustmentType", func(t *testing.T) { testEnum[AdjustmentType](t) })
+
+	t.Run("InteropFunction", func(t *testing.T) { testEnum[InteropFunction](t) })
+
 	t.Run("DerivationMethod", func(t *testing.T) { testEnum[DerivationMethod](t) })
 }
 
