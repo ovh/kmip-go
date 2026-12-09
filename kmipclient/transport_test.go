@@ -17,6 +17,7 @@ import (
 	"github.com/ovh/kmip-go/kmipserver"
 	"github.com/ovh/kmip-go/kmiptest"
 	"github.com/ovh/kmip-go/payloads"
+	"github.com/ovh/kmip-go/ttlv"
 
 	"github.com/stretchr/testify/require"
 )
@@ -46,6 +47,50 @@ func TestStreamTransport_ResponseTooLarge(t *testing.T) {
 
 	_, err = client.Activate("uid").Exec()
 	require.ErrorIs(t, err, kmipclient.ErrResponseTooLarge)
+}
+
+// lossyServer returns a dialer to a fake server which reads one request per connection, then closes the
+// connection without responding, and counts the received requests.
+func lossyServer(t *testing.T, received *atomic.Int32) kmipclient.DialerFunc {
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			stream := ttlv.NewStream(server, 0)
+			req := kmip.RequestMessage{}
+			if err := stream.Recv(&req); err == nil {
+				received.Add(1)
+			}
+		}()
+		t.Cleanup(func() { _ = client.Close() })
+		return client, nil
+	}
+}
+
+// TestStreamTransport_NoRetryAfterSend checks that a request with side effects is not sent again when the
+// connection is lost after the request was sent, as the server may have executed it.
+func TestStreamTransport_NoRetryAfterSend(t *testing.T) {
+	var received atomic.Int32
+	client, err := kmipclient.Dial("lossy", kmipclient.WithDialerUnsafe(lossyServer(t, &received)), kmipclient.EnforceVersion(kmip.V1_4))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	_, err = client.Create().AES(256, kmip.CryptographicUsageEncrypt).Exec()
+	require.Error(t, err)
+	require.EqualValues(t, 1, received.Load())
+}
+
+// TestStreamTransport_RetryReadOnlyAfterSend checks that a read-only request is sent again when the connection
+// is lost after the request was sent.
+func TestStreamTransport_RetryReadOnlyAfterSend(t *testing.T) {
+	var received atomic.Int32
+	client, err := kmipclient.Dial("lossy", kmipclient.WithDialerUnsafe(lossyServer(t, &received)), kmipclient.EnforceVersion(kmip.V1_4))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	_, err = client.Get("id").Exec()
+	require.Error(t, err)
+	require.Greater(t, received.Load(), int32(1))
 }
 
 // TestStreamTransport_CloseBlocksDuringInFlight pins down the documented

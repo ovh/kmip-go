@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/ovh/kmip-go"
+	"github.com/ovh/kmip-go/payloads"
 	"github.com/ovh/kmip-go/ttlv"
 )
 
@@ -134,7 +135,11 @@ func (s *streamTransport) RoundTrip(ctx context.Context, msg *kmip.RequestMessag
 
 	retry := streamReconnectAttempts
 	for {
-		resp, err := s.conn.roundtrip(ctx, msg)
+		sent, err := s.conn.send(ctx, msg)
+		var resp *kmip.ResponseMessage
+		if err == nil {
+			resp, err = s.conn.recv(ctx)
+		}
 		if err == nil {
 			return resp, nil
 		}
@@ -153,11 +158,57 @@ func (s *streamTransport) RoundTrip(ctx context.Context, msg *kmip.RequestMessag
 		if retry <= 0 || (!errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe)) {
 			return nil, err
 		}
+		// Once sent, the request may have been executed by the server even if the response was lost,
+		// so only the requests without side effects are sent again.
+		if sent && !isReadOnly(msg) {
+			return nil, err
+		}
 		if rerr := s.reconnect(ctx); rerr != nil {
 			return nil, errors.Join(err, rerr)
 		}
 		retry--
 	}
+}
+
+// readOnlyOperations are the operations without side effects on the server, which can be sent again safely.
+var readOnlyOperations = map[kmip.Operation]bool{
+	kmip.OperationDiscoverVersions: true,
+	kmip.OperationQuery:            true,
+	kmip.OperationLocate:           true,
+	kmip.OperationGet:              true,
+	kmip.OperationGetAttributes:    true,
+	kmip.OperationGetAttributeList: true,
+	kmip.OperationExport:           true,
+}
+
+// isReadOnly returns true if all the batch items of the request are read-only operations.
+func isReadOnly(msg *kmip.RequestMessage) bool {
+	for _, bi := range msg.BatchItem {
+		if !readOnlyOperations[bi.Operation] {
+			return false
+		}
+		if bi.Operation == kmip.OperationLocate && !isPlainLocate(bi.RequestPayload) {
+			return false
+		}
+	}
+	return true
+}
+
+// isPlainLocate returns false for a Locate of fresh objects: locating the fresh objects of a group makes them no
+// longer fresh, and the server may generate a new object when there are none left. A Locate filtering on the
+// Fresh attribute, followed in the batch by a Get of the located object, consumes a fresh object as well: sent
+// again, it would consume another one.
+func isPlainLocate(payload kmip.OperationPayload) bool {
+	pl, ok := payload.(*payloads.LocateRequestPayload)
+	if !ok || pl.ObjectGroupMember == kmip.ObjectGroupMemberFresh {
+		return false
+	}
+	for _, attr := range pl.Attribute {
+		if attr.AttributeName == kmip.AttributeNameFresh {
+			return false
+		}
+	}
+	return true
 }
 
 // Close blocks until any in-flight RoundTrip releases the mutex; cancel its
