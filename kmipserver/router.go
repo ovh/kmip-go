@@ -120,12 +120,13 @@ func (exec *BatchExecutor) HandleRequest(ctx context.Context, req *kmip.RequestM
 	i := 0
 	var next Next
 	next = func(ctx context.Context, rm *kmip.RequestMessage) (*kmip.ResponseMessage, error) {
+		ctx = withRequestHeader(ctx, rm.Header)
 		if i < len(exec.middlewares) {
 			mdl := exec.middlewares[i]
 			i++
-			return mdl(next, ctx, req)
+			return mdl(next, ctx, rm)
 		}
-		return exec.handleRequest(ctx, req)
+		return exec.handleRequest(ctx, rm)
 	}
 
 	ctx = newBatchContext(ctx, req.Header)

@@ -54,15 +54,28 @@ func PeerCertificates(ctx context.Context) []*x509.Certificate {
 
 type ctxBatch struct{}
 type batchData struct {
-	idPlaceholder string
+	// idPlaceholder is shared by all the contexts of the batch, so that each of them sees its updates.
+	idPlaceholder *string
 	header        kmip.RequestHeader
 }
 
 func newBatchContext(parent context.Context, hdr kmip.RequestHeader) context.Context {
 	bdata := &batchData{
-		header: hdr,
+		idPlaceholder: new(string),
+		header:        hdr,
 	}
 	return context.WithValue(parent, ctxBatch{}, bdata)
+}
+
+// withRequestHeader returns a batch context holding hdr, for the message a middleware passes to the next
+// handler: GetRequestHeader must match that message rather than the one received. The ID placeholder stays
+// shared with ctx.
+func withRequestHeader(ctx context.Context, hdr kmip.RequestHeader) context.Context {
+	bd, _ := ctx.Value(ctxBatch{}).(*batchData)
+	if bd == nil {
+		return newBatchContext(ctx, hdr)
+	}
+	return context.WithValue(ctx, ctxBatch{}, &batchData{idPlaceholder: bd.idPlaceholder, header: hdr})
 }
 
 // IdPlaceholder retrieves the idPlaceholder stored in the provided context.
@@ -72,7 +85,7 @@ func IdPlaceholder(ctx context.Context) string {
 	if bd == nil {
 		return ""
 	}
-	return bd.idPlaceholder
+	return *bd.idPlaceholder
 }
 
 // GetIdOrPlaceholder returns the provided reqId if it is not empty.
@@ -97,7 +110,7 @@ func SetIdPlaceholder(ctx context.Context, id string) {
 	if bd == nil {
 		panic("not in a batch context")
 	}
-	bd.idPlaceholder = id
+	*bd.idPlaceholder = id
 }
 
 // ClearIdPlaceholder resets the idPlaceholder in the given context.
@@ -108,7 +121,7 @@ func ClearIdPlaceholder(ctx context.Context) {
 		// Silently ignore if not in a batch context
 		return
 	}
-	bd.idPlaceholder = ""
+	*bd.idPlaceholder = ""
 }
 
 // GetProtocolVersion retrieves the KMIP protocol version from the provided context.
