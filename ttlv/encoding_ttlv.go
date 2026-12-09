@@ -154,46 +154,100 @@ func (enc *ttlvWriter) Bitmask(bitmasktag, tag int, value int32) {
 	enc.Integer(tag, value)
 }
 
+// MaxNestingDepth is the maximum number of nested structures accepted in a message, whatever its
+// encoding. The decoders recurse on the structures, so an unbounded nesting would exhaust the stack.
+const MaxNestingDepth = 32
+
+// ttlvReader reads the values of a TTLV encoded message.
+//
+// The message must have been checked by [validateTTLV] beforehand, which newTTLVReader does. The reader
+// and the decoders then read the values without checking the buffer again: every value is known to have
+// a valid type, a length matching that type, and to hold in its parent.
 type ttlvReader struct {
 	buf []byte
 }
 
 func newTTLVReader(buf []byte) (*ttlvReader, error) {
-	dec := &ttlvReader{buf: buf}
-	if err := dec.validate(); err != nil {
+	if err := validateTTLV(buf); err != nil {
 		return nil, err
 	}
-	return dec, nil
+	return &ttlvReader{buf: buf}, nil
 }
 
+// validateTTLV checks that a TTLV encoded message is well formed, before any of its values is read.
+//
+// This is the single check of the buffer: it establishes, for the whole message at once, the assumption
+// that the readers and the decoders make about each value they read. Checking the values one by one as
+// they are read instead would leave the assumption to the care of each of them.
+func validateTTLV(buf []byte) error {
+	return validateTTLVValues(buf, 0)
+}
+
+func validateTTLVValues(buf []byte, depth int) error {
+	if depth > MaxNestingDepth {
+		return Errorf("TTLV structures nested deeper than %d levels", MaxNestingDepth)
+	}
+	for len(buf) > 0 {
+		if len(buf) < 8 {
+			return Errorf("TTLV header too short")
+		}
+		// The length is computed as an uint64, as an uint32 doesn't fit in an int on 32 bits platforms:
+		// a huge length would be read as a negative one, which would pass the check below.
+		length := uint64(binary.BigEndian.Uint32(buf[4:8]))
+		padded := length + (8-length%8)%8
+		if padded > uint64(len(buf)-8) {
+			return Errorf("TTLV value too short. Got %d bytes, expected %d", len(buf)-8, padded)
+		}
+		// The value holds in the buffer, so its length fits in an int from here on.
+		// The decoders read a tag of 0 as the end of the structure, so a value with such a tag would silently
+		// drop itself and every sibling after it.
+		if buf[0] == 0 && buf[1] == 0 && buf[2] == 0 {
+			return Errorf("invalid TTLV tag 0x000000")
+		}
+		ty := Type(buf[3])
+		if ty == 0 || ty > TypeInterval {
+			return Errorf("invalid TTLV type %s", ty)
+		}
+		if !validValueLength(ty, int(length)) {
+			return Errorf("invalid TTLV %s value length %d", ty, length)
+		}
+		if ty == TypeStructure {
+			if err := validateTTLVValues(buf[8:8+int(length)], depth+1); err != nil {
+				return err
+			}
+		}
+		buf = buf[8+int(padded):]
+	}
+	return nil
+}
+
+// validValueLength checks the length of the values of the fixed size types, as specified by KMIP.
+// The other types hold any length, which validateTTLVValues checks against the available bytes.
+func validValueLength(ty Type, length int) bool {
+	switch ty {
+	case TypeInteger, TypeEnumeration, TypeInterval:
+		return length == 4
+	case TypeLongInteger, TypeBoolean, TypeDateTime:
+		return length == 8
+	case TypeBigInteger:
+		return length > 0 && length%8 == 0
+	default:
+		return true
+	}
+}
+
+// Next advances to the next value of the current structure. It returns ErrEOF past its last value.
 func (dec *ttlvReader) Next() error {
+	if len(dec.buf) == 0 {
+		return ErrEOF
+	}
 	dec.buf = dec.buf[8+dec.paddedLen():]
-	return dec.validate()
+	return nil
 }
 
 func (dec *ttlvReader) paddedLen() int {
 	l := dec.len()
 	return l + padForLen(l, 8)
-}
-
-func (dec *ttlvReader) validate() error {
-	if len(dec.buf) == 0 {
-		// panic("EOF")
-		return nil
-	}
-	if len(dec.buf) < 8 {
-		return Errorf("TTLV header too short")
-	}
-	if len(dec.buf[8:]) < dec.paddedLen() {
-		return Errorf("TTLV value too short. Got %d bytes, expected %d", len(dec.buf[8:]), dec.paddedLen())
-	}
-	if ty := dec.Type(); ty > TypeInterval || ty == 0 {
-		return Errorf("invalid TTLV type %s", ty)
-	}
-	// if th := (dec.Tag() >> 16) & 0xFF; th != 0x42 && th != 0x54 {
-	// 	return Errorf("invalid TTLV tag %X", dec.Tag())
-	// }
-	return nil
 }
 
 func (dec *ttlvReader) Tag() int {
@@ -257,8 +311,11 @@ func (dec *ttlvReader) LongInteger(tag int) (int64, error) {
 }
 
 func (dec *ttlvReader) BigInteger(tag int) (*big.Int, error) {
-	v := dec.value()
-	return bytesToBigInt(v), dec.Next()
+	if err := dec.assertType(TypeBigInteger, tag); err != nil {
+		return nil, err
+	}
+	// The value is never empty, so bytesToBigInt never returns nil.
+	return bytesToBigInt(dec.value()), dec.Next()
 }
 
 func (dec *ttlvReader) Enum(realtag, tag int) (uint32, error) {
@@ -273,9 +330,6 @@ func (dec *ttlvReader) Bool(tag int) (bool, error) {
 	if err := dec.assertType(TypeBoolean, tag); err != nil {
 		return false, err
 	}
-	if dec.len() < 8 {
-		return false, Errorf("invalid TTLV Boolean value length: got %d bytes, expected 8", dec.len())
-	}
 	v := dec.value()[7] != 0
 	return v, dec.Next()
 }
@@ -284,6 +338,7 @@ func (dec *ttlvReader) Struct(tag int, f func(reader) error) error {
 	if err := dec.assertType(TypeStructure, tag); err != nil {
 		return err
 	}
+	// The nested values were checked with the whole message, so the child reader needs no validation.
 	if err := f(&ttlvReader{buf: dec.value()}); err != nil {
 		return err
 	}

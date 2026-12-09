@@ -2,9 +2,11 @@ package ttlv
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -416,4 +418,59 @@ func (s *JsonDecodingSuite) TestDecodeBitmask() {
 	bm, err = r.Bitmask(0, 0x420004)
 	s.NoError(err)
 	s.Equal(int32(1|2|4), bm)
+}
+
+func TestJsonDecodingMalformed(t *testing.T) {
+	for _, in := range []string{
+		`[]`,
+		`{"tag":"0x420020","type":"Bogus","value":1}`,
+		`{"tag":"0x420020","value":[{"tag":"0x420021","type":"Bogus","value":1}]}`,
+		`{"tag":"0x420020","type":"Interval","value":-1}`,
+		// A value whose tag cannot be read is read by the decoders as the end of the structure: it
+		// must be rejected, rather than silently dropping the siblings which follow.
+		`{"tag":"0x420020","value":[1]}`,
+		`{"tag":"0x420020","value":[null]}`,
+		`{"tag":"0x420020","value":[1,{"tag":"0x420021","type":"Integer","value":7}]}`,
+		`{"tag":"0x420020","value":[{"tag":"0x420021","type":"Integer","value":7},"x"]}`,
+		`{"tag":"0x420020","value":[{},{"tag":"0x420021","type":"Integer","value":7}]}`,
+		`{"tag":"0x420020","value":[{"type":"Integer","value":1},{"tag":"0x420021","type":"Integer","value":7}]}`,
+		`{"tag":"0x420020","value":[{"tag":"Bogus","type":"Integer","value":1},{"tag":"0x420021","type":"Integer","value":7}]}`,
+		`{"tag":"0x420020","value":[{"tag":"0xZZ","type":"Integer","value":1},{"tag":"0x420021","type":"Integer","value":7}]}`,
+		`{"tag":"0x420020","value":[{"tag":5,"type":"Integer","value":1},{"tag":"0x420021","type":"Integer","value":7}]}`,
+	} {
+		t.Run(in, func(t *testing.T) {
+			var v Value
+			var err error
+			require.NotPanics(t, func() { err = UnmarshalJSON([]byte(in), &v) })
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestJsonDecodingNestingDepth(t *testing.T) {
+	nested := func(depth int) []byte {
+		return []byte(strings.Repeat(`{"tag":"0x420020","value":[`, depth) + strings.Repeat(`]}`, depth))
+	}
+	var v Value
+	require.NoError(t, UnmarshalJSON(nested(MaxNestingDepth), &v))
+	err := UnmarshalJSON(nested(MaxNestingDepth+1), &v)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "nested deeper")
+
+	// The limit applies to the whole message, including the structures left unread.
+	readFirst := func(depth int) error {
+		dec, err := NewJSONDecoder([]byte(`{"tag":"0x420001","value":[{"tag":"0x420002","type":"Integer","value":1},` +
+			string(nested(depth)) + `]}`))
+		if err != nil {
+			return err
+		}
+		return dec.Struct(0x420001, func(d *Decoder) error {
+			_, err := d.Integer(0x420002)
+			return err
+		})
+	}
+	require.NoError(t, readFirst(MaxNestingDepth-1))
+	err = readFirst(MaxNestingDepth)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "nested deeper")
 }

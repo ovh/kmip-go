@@ -107,7 +107,13 @@ func (dec *Decoder) LongInteger(tag int) (int64, error) {
 
 // BigInteger decodes a big integer and advance to the next value.
 func (dec *Decoder) BigInteger(tag int) (*big.Int, error) {
-	return dec.r.BigInteger(tag)
+	v, err := dec.r.BigInteger(tag)
+	// The XML and JSON readers return nil on an empty value, which the callers would dereference. The
+	// TTLV reader cannot, as validateTTLV rejects an empty Big Integer before the value is read.
+	if err == nil && v == nil {
+		return nil, Errorf("empty Big Integer for tag %s", TagString(tag))
+	}
+	return v, err
 }
 
 // Enum reads an enum from the internal buffer.

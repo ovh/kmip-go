@@ -1,7 +1,9 @@
 package ttlv
 
 import (
+	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -210,28 +212,80 @@ func (s *TtlvDecodingSuite) TestDecodeBoolean() {
 	})
 }
 
-func (s *TtlvDecodingSuite) TestDecodeBooleanMalformedShortValue() {
-	// Boolean type (06) with declared length of 2 instead of 8
-	bytes, err := hex.DecodeString(strings.NewReplacer(" ", "", "|", "").Replace(
-		"42 00 20 | 06 | 00 00 00 02 | 00 01 00 00 00 00 00 00"))
-	s.Require().NoError(err)
-	reader, err := newTTLVReader(bytes)
-	s.Require().NoError(err)
-	_, err = reader.Bool(0x420020)
-	s.Error(err)
-	s.Contains(err.Error(), "invalid TTLV Boolean value length")
+// TestValidateMalformed checks that malformed messages are rejected by validateTTLV, before any of their
+// values is read. Each of them made a reader or a decoder panic when the values were checked one by one.
+func (s *TtlvDecodingSuite) TestValidateMalformed() {
+	for _, tc := range []struct {
+		name string
+		in   string
+	}{
+		{"header too short", "42 00 20 | 02 | 00 00"},
+		{"value shorter than announced", "42 00 20 | 07 | 00 00 00 20 | 01 02 03 04 05 06 07 08"},
+		{"unknown type", "42 00 20 | 0F | 00 00 00 04 | 00 00 00 01 00 00 00 00"},
+		{"type zero", "42 00 20 | 00 | 00 00 00 04 | 00 00 00 01 00 00 00 00"},
+		{"Integer of length 0", "42 00 20 | 02 | 00 00 00 00"},
+		{"Integer of length 3", "42 00 20 | 02 | 00 00 00 03 | 01 02 03 00 00 00 00 00"},
+		{"LongInteger of length 4", "42 00 20 | 03 | 00 00 00 04 | 00 00 00 01 00 00 00 00"},
+		{"BigInteger of length 0", "42 00 20 | 04 | 00 00 00 00"},
+		{"BigInteger not a multiple of 8", "42 00 20 | 04 | 00 00 00 04 | 00 00 00 01 00 00 00 00"},
+		{"Enumeration of length 0", "42 00 20 | 05 | 00 00 00 00"},
+		{"Boolean of length 2", "42 00 20 | 06 | 00 00 00 02 | 00 01 00 00 00 00 00 00"},
+		{"Boolean of length 0", "42 00 20 | 06 | 00 00 00 00 | 00 00 00 00 00 00 00 00"},
+		{"DateTime of length 0", "42 00 20 | 09 | 00 00 00 00"},
+		{"Interval of length 0", "42 00 20 | 0A | 00 00 00 00"},
+		// The first value of a structure was read without being validated.
+		{"nested Integer of length 0", "42 00 20 | 01 | 00 00 00 08 | 42 00 04 | 02 | 00 00 00 00"},
+		{"nested value overflowing its parent", "42 00 20 | 01 | 00 00 00 08 | 42 00 04 | 07 | 00 00 00 20"},
+		// The decoders read a tag of 0 as the end of the structure, which silently dropped the value and
+		// every sibling after it.
+		{"tag 0", "00 00 00 | 02 | 00 00 00 04 | 00 00 00 01 | 00 00 00 00"},
+		{"nested tag 0 before a sibling", "42 00 20 | 01 | 00 00 00 20 | 00 00 00 | 02 | 00 00 00 04 | 00 00 00 01 | 00 00 00 00 | 42 00 21 | 02 | 00 00 00 04 | 00 00 00 07 | 00 00 00 00"},
+		// A length above the maximum int32 was read as a negative one on 32 bits platforms, which passed
+		// the check against the available bytes and then sliced the buffer out of its bounds.
+		{"length overflowing an int32", "42 00 20 | 01 | 80 00 00 00 | 00 00 00 00"},
+		{"length overflowing an uint32", "42 00 20 | 01 | FF FF FF FF | 00 00 00 00"},
+	} {
+		s.Run(tc.name, func() {
+			bytes, err := hex.DecodeString(strings.NewReplacer(" ", "", "|", "").Replace(tc.in))
+			s.Require().NoError(err)
+			var v Value
+			s.Require().NotPanics(func() { err = UnmarshalTTLV(bytes, &v) })
+			s.Require().Error(err)
+			s.True(IsErrEncoding(err), "a malformed message is an encoding error")
+		})
+	}
 }
 
-func (s *TtlvDecodingSuite) TestDecodeBooleanMalformedZeroLength() {
-	// Boolean type (06) with declared length of 0
-	bytes, err := hex.DecodeString(strings.NewReplacer(" ", "", "|", "").Replace(
-		"42 00 20 | 06 | 00 00 00 00 | 00 00 00 00 00 00 00 00"))
-	s.Require().NoError(err)
-	reader, err := newTTLVReader(bytes)
-	s.Require().NoError(err)
-	_, err = reader.Bool(0x420020)
-	s.Error(err)
-	s.Contains(err.Error(), "invalid TTLV Boolean value length")
+// TestValidateNestingDepth checks that the structures nested deeper than MaxNestingDepth are rejected,
+// as the decoders recurse on them.
+func (s *TtlvDecodingSuite) TestValidateNestingDepth() {
+	// A structure nested depth times, each one holding the next.
+	message := func(depth int) []byte {
+		buf := []byte{}
+		for range depth {
+			header := []byte{0x42, 0x00, 0x20, byte(TypeStructure), 0, 0, 0, 0}
+			//nolint:gosec // the length of the nested structures is small.
+			binary.BigEndian.PutUint32(header[4:], uint32(len(buf)))
+			buf = append(header, buf...)
+		}
+		return buf
+	}
+	for _, tc := range []struct {
+		depth   int
+		wantErr bool
+	}{{MaxNestingDepth, false}, {MaxNestingDepth + 1, true}} {
+		s.Run(fmt.Sprint(tc.depth), func() {
+			var v Value
+			var err error
+			s.Require().NotPanics(func() { err = UnmarshalTTLV(message(tc.depth), &v) })
+			if tc.wantErr {
+				s.Require().Error(err)
+				s.Contains(err.Error(), "nested deeper")
+			} else {
+				s.NoError(err)
+			}
+		})
+	}
 }
 
 func (s *TtlvDecodingSuite) TestDecodeTextString() {

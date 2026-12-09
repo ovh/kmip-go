@@ -1,8 +1,10 @@
 package ttlv
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"slices"
 )
 
@@ -15,13 +17,23 @@ var ErrMessageTooLarge = errors.New("ttlv: message exceeds max size")
 
 // computeNeededBytes calculates the number of bytes needed to process a TTLV-encoded buffer.
 // If the buffer length is less than 8 bytes, it returns 8 as the minimum required size.
-// Otherwise, it returns 8 plus the padded length of the TTLV value as determined by ttlvReader.
+// Otherwise, it returns 8 plus the padded length of the TTLV value announced by its header.
+//
+// The header is not validated yet, as the rest of the message is still to be received: the length is
+// computed as an uint64, as an uint32 doesn't fit in an int on 32 bits platforms, where a huge length
+// would otherwise be returned as a negative size.
 func computeNeededBytes(buf []byte) int {
 	if len(buf) < 8 {
 		return 8
 	}
-	dec := ttlvReader{buf: buf}
-	return 8 + dec.paddedLen()
+	length := uint64(binary.BigEndian.Uint32(buf[4:8]))
+	needed := 8 + length + (8-length%8)%8
+	if needed > math.MaxInt {
+		// The size is how many bytes are left to read, never how many to allocate, so the maximum is a
+		// safe stand-in: the stream ends long before that many bytes are received.
+		return math.MaxInt
+	}
+	return int(needed)
 }
 
 // Stream is a helper type to wrap io.ReadWrite stream to serialize and deserialize
@@ -63,10 +75,16 @@ func (s *Stream) Recv(msg any) error {
 	buf := make([]byte, 512)
 	need := 8
 	for {
-		if need > cap(buf) {
-			buf = slices.Grow(buf, need-cap(buf))
+		// Grow the buffer with the received data, rather than allocating at once the size announced by
+		// the header: the header is not validated yet, so 8 bytes are otherwise enough to make the
+		// receiver allocate gigabytes, whatever the max size allows. The buffer is doubled, up to what
+		// is still needed: both terms are differences of sizes which already hold in an int, as
+		// doubling the length itself would overflow on 32 bits platforms.
+		if read == len(buf) {
+			buf = slices.Grow(buf, min(need-len(buf), len(buf)))
+			buf = buf[:cap(buf)]
 		}
-		n, err := s.inner.Read(buf[read:need])
+		n, err := s.inner.Read(buf[read:min(need, len(buf))])
 		if err != nil {
 			return err
 		}

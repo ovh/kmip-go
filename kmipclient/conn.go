@@ -94,7 +94,7 @@ func (c *conn) Close() error {
 // It accepts an error parameter to provide context for the cancellation.
 // Returns any error encountered while closing the stream.
 func (c *conn) terminate(err error) error {
-	c.cancel(err) // Cancel the server context
+	c.cancel(err)           // Cancel the server context
 	return c.stream.Close() // Close the connection
 }
 

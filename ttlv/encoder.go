@@ -83,6 +83,9 @@ func (enc *Encoder) LongInteger(tag int, value int64) {
 
 // BigInteger writes a big integer to the internal buffer.
 func (enc *Encoder) BigInteger(tag int, value *big.Int) {
+	if value == nil {
+		value = new(big.Int)
+	}
 	enc.w.BigInteger(tag, value)
 }
 
