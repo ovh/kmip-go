@@ -51,9 +51,13 @@ type Server struct {
 	recvCancel     func()
 	wg             *sync.WaitGroup
 	onConnect      ConnectHook
-	onClose        TerminateHook
-	maxMessageSize int
+	onClose          TerminateHook
+	maxMessageSize   int
+	handshakeTimeout time.Duration
 }
+
+// DefaultHandshakeTimeout is the default maximum duration of the TLS handshake of a new connection.
+const DefaultHandshakeTimeout = 10 * time.Second
 
 // ConnectHook wraps the configured connectHook function, calling it with the provided context.
 // If no connectHook is set, it returns the original context without modification.
@@ -98,8 +102,20 @@ func NewServer(listener net.Listener, handler RequestHandler) *Server {
 		recvCtx:        recvCtx,
 		recvCancel:     recvCancel,
 		wg:             new(sync.WaitGroup),
-		maxMessageSize: ttlv.DefaultMaxMessageSize,
+		maxMessageSize:   ttlv.DefaultMaxMessageSize,
+		handshakeTimeout: DefaultHandshakeTimeout,
 	}
+}
+
+// WithHandshakeTimeout sets the maximum duration of the TLS handshake of a new connection, after which the
+// connection is closed. A value of 0 uses the default ([DefaultHandshakeTimeout]). A negative value disables the
+// timeout.
+func (srv *Server) WithHandshakeTimeout(timeout time.Duration) *Server {
+	if timeout == 0 {
+		timeout = DefaultHandshakeTimeout
+	}
+	srv.handshakeTimeout = timeout
+	return srv
 }
 
 // WithConnectHook sets the connect hook for the server, which is called when a new connection is established.
@@ -188,15 +204,11 @@ func (srv *Server) handleConn(conn net.Conn) {
 	defer srv.wg.Done()
 	logger := srv.logger.With("addr", conn.RemoteAddr())
 	logger.Info("New connection")
-	var tlsState *tls.ConnectionState
-	if tcon, ok := conn.(*tls.Conn); ok {
-		if err := tcon.Handshake(); err != nil {
-			_ = tcon.Close()
-			logger.Warn("TLS handshake failure. Closing client connection", "err", err)
-			return
-		}
-		tlsState = new(tls.ConnectionState)
-		*tlsState = tcon.ConnectionState()
+	tlsState, err := srv.handshake(conn)
+	if err != nil {
+		_ = conn.Close()
+		logger.Warn("TLS handshake failure. Closing client connection", "err", err)
+		return
 	}
 	stream := newConn(conn, srv.ctx, logger, srv.maxMessageSize)
 	// TODO: Save ref in server
@@ -207,7 +219,7 @@ func (srv *Server) handleConn(conn net.Conn) {
 	ctx := newConnContext(stream.ctx, conn.RemoteAddr().String(), tlsState)
 
 	// Call the connections hooks to modify the context and cleanup as the connection is closed
-	ctx, err := srv.connectHook(ctx)
+	ctx, err = srv.connectHook(ctx)
 	if err != nil {
 		logger.Warn("connection hook failed", "err", err)
 		return
@@ -249,6 +261,26 @@ func (srv *Server) handleConn(conn net.Conn) {
 			break
 		}
 	}
+}
+
+// handshake performs the TLS handshake of a TLS connection, and returns its state. It returns a nil state for
+// other connections. The handshake is canceled on timeout, or when the server is forced to shut down.
+func (srv *Server) handshake(conn net.Conn) (*tls.ConnectionState, error) {
+	tcon, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil, nil
+	}
+	ctx := srv.ctx
+	if srv.handshakeTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(srv.ctx, srv.handshakeTimeout)
+		defer cancel()
+	}
+	if err := tcon.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	state := tcon.ConnectionState()
+	return &state, nil
 }
 
 func (srv *Server) handleMessageError(ctx context.Context, req *kmip.RequestMessage, reason kmip.ResultReason, message string) *kmip.ResponseMessage {
