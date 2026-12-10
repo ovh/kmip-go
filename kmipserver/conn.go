@@ -42,7 +42,8 @@ type txMsg struct {
 type conn struct {
 	stream ttlv.Stream
 	rx     chan rxMsg
-	tx     atomic.Value
+	// tx is never closed, as send may be writing to it at any time: c.ctx tells the loops to stop.
+	tx     chan txMsg
 	ctx    context.Context
 	cancel func(error)
 	closed atomic.Bool
@@ -58,14 +59,13 @@ func newConn(netCon net.Conn, ctx context.Context, logger *slog.Logger, maxMessa
 	ctx, cancel := context.WithCancelCause(ctx)
 	c := &conn{
 		stream: ttlv.NewStream(netCon, maxMessageSize),
-		tx:     atomic.Value{},
+		tx:     make(chan txMsg),
 		rx:     make(chan rxMsg),
 		ctx:    ctx,
 		cancel: cancel,
 		closed: atomic.Bool{},
 		logger: logger,
 	}
-	c.tx.Store(make(chan txMsg))
 	go c.readloop()
 	go c.writeloop()
 	return c
@@ -82,9 +82,8 @@ func (c *conn) Close() error {
 // terminate gracefully shuts down the connection by performing the following steps:
 // 1. Atomically marks the connection as closed. If already closed, it returns immediately.
 // 2. Logs the termination event for debugging purposes.
-// 3. Cancels the server context with the provided error.
-// 4. Closes the transaction channel if it exists and hasn't already been closed.
-// 5. Closes the underlying stream associated with the connection.
+// 3. Cancels the server context with the provided error, which stops the read and write loops.
+// 4. Closes the underlying stream associated with the connection.
 // It returns any error encountered while closing the stream.
 func (c *conn) terminate(err error) error {
 	if c.closed.Swap(true) {
@@ -93,9 +92,6 @@ func (c *conn) terminate(err error) error {
 	}
 	c.logger.Debug("Terminating connection")
 	c.cancel(err) // Cancel the server context
-	if tx := c.tx.Swap(chan txMsg(nil)); tx != nil && tx != chan txMsg(nil) {
-		close(tx.(chan txMsg))
-	}
 	return c.stream.Close() // Close the connection
 }
 
@@ -159,18 +155,15 @@ func (c *conn) readloop() {
 // Any remaining messages in the tx channel are not drained when the context is canceled (see TODO).
 func (c *conn) writeloop() {
 	defer c.logger.Debug("Exiting writeloop")
-	tx := c.tx.Load().(chan txMsg)
 	for !c.closed.Load() {
 		select {
-		case req, ok := <-tx:
-			if !ok {
-				return
-			}
+		case req := <-c.tx:
 			if err := c.stream.Send(req.msg); err != nil {
 				c.logger.Debug("write fail:", "err", err)
 				if errors.Is(err, net.ErrClosed) {
 					err = io.ErrClosedPipe
 				}
+				// req.err is buffered, as send may have returned already.
 				req.err <- err
 				close(req.err)
 				// Close the client
@@ -201,10 +194,10 @@ func (c *conn) send(msg *kmip.ResponseMessage) error {
 	if err := c.checkAvailable(); err != nil {
 		return err
 	}
-	tx := c.tx.Load().(chan txMsg)
-	errCh := make(chan error)
+	// Buffered, so that the writeloop never blocks on it once send has returned.
+	errCh := make(chan error, 1)
 	select {
-	case tx <- txMsg{msg: msg, err: errCh}:
+	case c.tx <- txMsg{msg: msg, err: errCh}:
 		select {
 		case err := <-errCh:
 			return err
@@ -214,7 +207,6 @@ func (c *conn) send(msg *kmip.ResponseMessage) error {
 			return context.Cause(c.ctx)
 		}
 	case <-c.ctx.Done():
-		close(errCh)
 		_ = c.terminate(io.ErrClosedPipe)
 		return context.Cause(c.ctx)
 	}
