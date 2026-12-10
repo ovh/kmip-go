@@ -110,6 +110,19 @@ func TestRegister_Symmetric(t *testing.T) {
 	}
 }
 
+// requireRSAPrivateKeyEqual checks that actual has the same values N, E, D, P and Q as expected. The keys can't be
+// compared byte for byte: their internal precomputed state may differ.
+func requireRSAPrivateKeyEqual(t *testing.T, expected, actual *rsa.PrivateKey) {
+	t.Helper()
+	require.Zero(t, expected.N.Cmp(actual.N), "N differs")
+	require.Equal(t, expected.E, actual.E, "E differs")
+	require.Zero(t, expected.D.Cmp(actual.D), "D differs")
+	require.Len(t, actual.Primes, len(expected.Primes), "the number of primes differs")
+	for i := range expected.Primes {
+		require.Zero(t, expected.Primes[i].Cmp(actual.Primes[i]), "prime %d differs", i)
+	}
+}
+
 func TestRegister_PrivateKey_RSA(t *testing.T) {
 	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
 	pkcs1 := x509.MarshalPKCS1PrivateKey(rsaKey)
@@ -139,7 +152,7 @@ func TestRegister_PrivateKey_RSA(t *testing.T) {
 				//TODO: Check attributes name and cryptographic usage mask
 				data, err := k.RSA()
 				require.NoError(t, err)
-				require.EqualValues(t, rsaKey, data)
+				requireRSAPrivateKeyEqual(t, rsaKey, data)
 				return &payloads.RegisterResponsePayload{UniqueIdentifier: "foobar"}, nil
 			}))
 
