@@ -20,7 +20,11 @@ type GetAttributesRequestPayload struct {
 	// Determines the object whose attributes are being requested. If omitted, then the ID Placeholder value is used by the server as the Unique Identifier.
 	UniqueIdentifier string `ttlv:",omitempty"`
 	// Specifies the name of an attribute associated with the object.
-	AttributeName []kmip.AttributeName
+	//
+	// KMIP 1.x only, replaced by AttributeReference in KMIP 2.0.
+	AttributeName []kmip.AttributeName `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies an attribute associated with the object.
+	AttributeReference []kmip.AttributeReference `ttlv:",version=v2.0.."`
 }
 
 // Operation implements kmip.OperationPayload.
@@ -32,7 +36,11 @@ type GetAttributesResponsePayload struct {
 	// The Unique Identifier of the object.
 	UniqueIdentifier string
 	// The requested attribute associated with the object.
-	Attribute []kmip.Attribute
+	//
+	// KMIP 1.x only, replaced by Attributes in KMIP 2.0.
+	Attribute []kmip.Attribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. The requested attributes associated with the object.
+	Attributes *kmip.Attributes `ttlv:",version=v2.0.."`
 }
 
 var _ kmip.OperationPayload = (*GetAttributesResponsePayload)(nil)

@@ -1,6 +1,9 @@
 package payloads
 
-import "github.com/ovh/kmip-go"
+import (
+	"github.com/ovh/kmip-go"
+	"github.com/ovh/kmip-go/ttlv"
+)
 
 func init() {
 	kmip.RegisterOperationPayload[MACRequestPayload, MACResponsePayload](kmip.OperationMAC)
@@ -107,7 +110,8 @@ type MACVerifyResponsePayload struct {
 	// The Unique Identifier of the Managed Cryptographic Object that is the key used for the verification operation.
 	UniqueIdentifier string
 	// An Enumeration object indicating whether the MAC is valid, invalid, or unknown.
-	ValidityIndicator kmip.ValidityIndicator
+	// Required in KMIP 1.x. As of KMIP 2.0, it's not returned for the non-final parts of multi-part operations.
+	ValidityIndicator kmip.ValidityIndicator `ttlv:",version=..v1.4"`
 	// Specifies the stream or by-parts value to be provided in subsequent calls to this operation
 	// for performing cryptographic operations.
 	CorrelationValue []byte `ttlv:",omitempty,version=v1.3.."`
@@ -115,4 +119,25 @@ type MACVerifyResponsePayload struct {
 
 func (pl *MACVerifyResponsePayload) Operation() kmip.Operation {
 	return kmip.OperationMACVerify
+}
+
+func (pl *MACVerifyResponsePayload) TagEncodeTTLV(e *ttlv.Encoder, tag int) {
+	if pl == nil {
+		// The handlers return a nil payload with their errors.
+		return
+	}
+	e.Struct(tag, func(e *ttlv.Encoder) {
+		e.TagAny(kmip.TagUniqueIdentifier, pl.UniqueIdentifier)
+		encodeValidityIndicator(e, pl.ValidityIndicator)
+		if pl.CorrelationValue != nil && e.VersionIn(kmip.V1_3, nil) {
+			e.ByteString(kmip.TagCorrelationValue, pl.CorrelationValue)
+		}
+	})
+}
+
+// encodeValidityIndicator writes the Validity Indicator, even if it's not set in KMIP 1.x where it's required.
+func encodeValidityIndicator(e *ttlv.Encoder, indicator kmip.ValidityIndicator) {
+	if indicator != 0 || e.VersionIn(nil, kmip.V1_4) {
+		e.Any(indicator)
+	}
 }

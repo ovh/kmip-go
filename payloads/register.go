@@ -32,9 +32,15 @@ type RegisterRequestPayload struct {
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be removed from subsequent versions of the specification.
 	// Individual Attributes SHOULD be used in operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	TemplateAttribute kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, replaced by Attributes in KMIP 2.0.
+	TemplateAttribute kmip.TemplateAttribute `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies desired object attributes to be associated with the new object.
+	Attributes *kmip.Attributes `ttlv:",version=v2.0.."`
 	// The object being registered. The object and attributes MAY be wrapped.
 	Object kmip.Object
+	// KMIP 2.0. Specifies all permissible Protection Storage Mask selections for the new object.
+	ProtectionStorageMasks *kmip.ProtectionStorageMasks `ttlv:",version=v2.0.."`
 }
 
 func (pl *RegisterRequestPayload) Operation() kmip.Operation {
@@ -43,10 +49,12 @@ func (pl *RegisterRequestPayload) Operation() kmip.Operation {
 
 func (pl *RegisterRequestPayload) TagDecodeTTLV(d *ttlv.Decoder, tag int) error {
 	return d.Struct(tag, func(d *ttlv.Decoder) error {
+		// Reset the receiver, so that the optional fields from a previous decoding are not kept.
+		*pl = RegisterRequestPayload{}
 		if err := d.Any(&pl.ObjectType); err != nil {
 			return err
 		}
-		if err := d.Any(&pl.TemplateAttribute); err != nil {
+		if err := pl.decodeAttributes(d); err != nil {
 			return err
 		}
 
@@ -54,8 +62,26 @@ func (pl *RegisterRequestPayload) TagDecodeTTLV(d *ttlv.Decoder, tag int) error 
 		if pl.Object, err = kmip.NewObjectForType(pl.ObjectType); err != nil {
 			return err
 		}
-		return d.Any(&pl.Object)
+		if err := d.Any(&pl.Object); err != nil {
+			return err
+		}
+		return d.Opt(kmip.TagProtectionStorageMasks, &pl.ProtectionStorageMasks)
 	})
+}
+
+// decodeAttributes decodes the object's attributes.
+// Without protocol version, the attributes may be in any of the two forms, or in both.
+func (pl *RegisterRequestPayload) decodeAttributes(d *ttlv.Decoder) error {
+	isV2 := d.VersionIn(kmip.V2_0, nil)
+	if d.VersionIn(nil, kmip.V1_4) && (!isV2 || d.Tag() != kmip.TagAttributes) {
+		if err := d.Any(&pl.TemplateAttribute); err != nil {
+			return err
+		}
+	}
+	if !isV2 {
+		return nil
+	}
+	return d.TagAny(kmip.TagAttributes, &pl.Attributes)
 }
 
 // Response for the Register operation.
@@ -66,7 +92,9 @@ type RegisterResponsePayload struct {
 	//
 	// The Template Managed Object is deprecated as of version 1.3 of this specification and MAY be removed from subsequent versions of the specification.
 	// Individual Attributes SHOULD be used in operations which currently support use of a Name within a Template-Attribute to reference a Template.
-	TemplateAttribute *kmip.TemplateAttribute
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	TemplateAttribute *kmip.TemplateAttribute `ttlv:",version=..v1.4"`
 }
 
 func (pl *RegisterResponsePayload) Operation() kmip.Operation {

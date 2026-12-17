@@ -240,7 +240,10 @@ func buildPtrTagDecodableEncodeFunc(ty reflect.Type) func(*Encoder, int, reflect
 			return
 		}
 		if !v.CanAddr() {
-			panic(ty.Name() + " Implements ttlv.Encodable but its value cannot be addressed")
+			// The value was given by value: encode an addressable copy.
+			cp := reflect.New(ty).Elem()
+			cp.Set(v)
+			v = cp
 		}
 		v.Addr().Interface().(TagEncodable).TagEncodeTTLV(e, tag)
 	}

@@ -17,9 +17,17 @@ type DeleteAttributeRequestPayload struct {
 	// Determines the object whose attributes are being deleted. If omitted, then the ID Placeholder value is used by the server as the Unique Identifier.
 	UniqueIdentifier string `ttlv:",omitempty"`
 	// Specifies the name of the attribute associated with the object to be deleted.
-	AttributeName kmip.AttributeName
+	//
+	// KMIP 1.x only, replaced by CurrentAttribute or AttributeReference in KMIP 2.0.
+	AttributeName kmip.AttributeName `ttlv:",version=..v1.4"`
 	// Specifies the Index of the Attribute.
-	AttributeIndex *int32
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	AttributeIndex *int32 `ttlv:",version=..v1.4"`
+	// KMIP 2.0. Specifies the attribute associated with the object to be deleted. It SHALL hold exactly one attribute.
+	CurrentAttribute *kmip.Attributes `ttlv:",version=v2.0.."`
+	// KMIP 2.0. Specifies the reference for the attribute associated with the object to be deleted.
+	AttributeReference *kmip.AttributeReference `ttlv:",version=v2.0.."`
 }
 
 func (pl *DeleteAttributeRequestPayload) Operation() kmip.Operation {
@@ -31,7 +39,9 @@ type DeleteAttributeResponsePayload struct {
 	// The Unique Identifier of the object.
 	UniqueIdentifier string
 	// The deleted attribute associated with the object.
-	Attribute kmip.Attribute
+	//
+	// KMIP 1.x only, removed in KMIP 2.0.
+	Attribute kmip.Attribute `ttlv:",version=..v1.4"`
 }
 
 func (pl *DeleteAttributeResponsePayload) Operation() kmip.Operation {

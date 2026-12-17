@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/ovh/kmip-go"
@@ -203,12 +204,12 @@ func isPlainLocate(payload kmip.OperationPayload) bool {
 	if !ok || pl.ObjectGroupMember == kmip.ObjectGroupMemberFresh {
 		return false
 	}
-	for _, attr := range pl.Attribute {
-		if attr.AttributeName == kmip.AttributeNameFresh {
-			return false
-		}
+	isFresh := func(attr kmip.Attribute) bool { return attr.AttributeName == kmip.AttributeNameFresh }
+	// With KMIP 2.0, the filter is in the Attributes structure.
+	if pl.Attributes != nil && slices.ContainsFunc(pl.Attributes.Attribute, isFresh) {
+		return false
 	}
-	return true
+	return !slices.ContainsFunc(pl.Attribute, isFresh)
 }
 
 // Close blocks until any in-flight RoundTrip releases the mutex; cancel its
