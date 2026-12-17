@@ -895,6 +895,14 @@ func init() {
 		ItemTypeInterval:         "Interval",
 		ItemTypeDateTimeExtended: "DateTimeExtended",
 	})
+
+	// The values of the attribute references are the tags of the attributes.
+	tags := make(map[attributeReferenceTag]string, len(tagNames))
+	for tag, name := range tagNames {
+		//nolint:gosec // tags are 3 bytes long.
+		tags[attributeReferenceTag(tag)] = name
+	}
+	ttlv.RegisterEnum(TagAttributeReference, tags)
 }
 
 // ResultStatus represents the status of a KMIP operation result as defined by the KMIP specification.

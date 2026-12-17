@@ -62,10 +62,24 @@ func (s *Stream) Close() error {
 }
 
 // Send serializes to TTLV binary the given `msg` then writes it to the inner stream.
+// If `msg` cannot be encoded, it returns an [ErrEncoding] and writes nothing, so the stream is still usable.
 func (s *Stream) Send(msg any) error {
-	data := MarshalTTLV(msg)
-	_, err := s.inner.Write(data)
+	data, err := encodeMessage(msg)
+	if err != nil {
+		return err
+	}
+	_, err = s.inner.Write(data)
 	return err
+}
+
+// encodeMessage is [MarshalTTLV], which panics on a value which cannot be encoded, returning an error instead.
+func encodeMessage(msg any) (data []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = Errorf("cannot encode the message: %v", r)
+		}
+	}()
+	return MarshalTTLV(msg), nil
 }
 
 // Recv reads the next TTLV binary payload from the inner stream, then deserialize it into the value pointed

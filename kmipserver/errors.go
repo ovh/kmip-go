@@ -74,6 +74,25 @@ func handleMessageError(ctx context.Context, req *kmip.RequestMessage, err error
 	}
 }
 
+// handleEncodingError returns the response sent instead of resp, which cannot be encoded. Each batch item of resp is
+// replaced by a General Failure with the same operation and ID, as the client expects a result for each of them.
+func handleEncodingError(ctx context.Context, req *kmip.RequestMessage, resp *kmip.ResponseMessage) *kmip.ResponseMessage {
+	failure := handleMessageError(ctx, req, Errorf(kmip.ResultReasonGeneralFailure, "Failed to encode the response"))
+	if resp == nil || len(resp.BatchItem) == 0 {
+		return failure
+	}
+	items := make([]kmip.ResponseBatchItem, len(resp.BatchItem))
+	for i := range items {
+		items[i] = failure.BatchItem[0]
+		items[i].Operation = resp.BatchItem[i].Operation
+		items[i].UniqueBatchItemID = resp.BatchItem[i].UniqueBatchItemID
+	}
+	failure.BatchItem = items
+	//nolint:gosec // the batch items are all held in memory, far fewer than an int32 can count.
+	failure.Header.BatchCount = int32(len(items))
+	return failure
+}
+
 func handleBatchItemError(ctx context.Context, bi *kmip.ResponseBatchItem, err error) {
 	if err == nil {
 		return

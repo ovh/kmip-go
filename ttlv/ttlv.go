@@ -22,7 +22,7 @@ import (
 	"fmt"
 )
 
-// ErrEncoding is the error type returned when decoding data fails.
+// ErrEncoding is the error type returned when decoding or encoding data fails.
 type ErrEncoding struct {
 	cause error
 }

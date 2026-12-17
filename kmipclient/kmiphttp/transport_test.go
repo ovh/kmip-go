@@ -77,6 +77,16 @@ func TestHTTPTransport_WireFormats(t *testing.T) {
 	}
 }
 
+func TestHTTPTransport_RequestNotEncodable(t *testing.T) {
+	addr, ca := newKMIPHTTPSServer(t)
+	client, err := kmipclient.Dial(addr, kmiphttp.WithTransport("/"), kmipclient.WithRootCAPem(ca))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	_, err = client.AddAttribute("foo", kmip.AttributeNameLeaseTime, -time.Second).Exec()
+	require.ErrorContains(t, err, "interval cannot be negative")
+}
+
 func TestHTTPTransport_DefaultWireIsTTLV(t *testing.T) {
 	addr, ca := newKMIPHTTPSServer(t)
 
