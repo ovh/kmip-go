@@ -41,6 +41,159 @@ func TestEncodeDecodeRequest(t *testing.T) {
 
 }
 
+var messageFormats = []struct {
+	name      string
+	marshal   func(any) []byte
+	unmarshal func([]byte, any) error
+}{
+	{"TTLV", ttlv.MarshalTTLV, ttlv.UnmarshalTTLV},
+	{"XML", ttlv.MarshalXML, ttlv.UnmarshalXML},
+	{"JSON", ttlv.MarshalJSON, ttlv.UnmarshalJSON},
+}
+
+// childFields returns the values of the fields with the given tag, in the parent structures of a generically decoded message.
+func childFields(msg ttlv.Value, parent, tag int) []any {
+	var values []any
+	for _, field := range msg.Value.(ttlv.Struct) {
+		if field.Tag != parent {
+			continue
+		}
+		for _, child := range field.Value.(ttlv.Struct) {
+			if child.Tag == tag {
+				values = append(values, child.Value)
+			}
+		}
+	}
+	return values
+}
+
+func TestRequestHeaderAsynchronousIndicator(t *testing.T) {
+	tru, fals := true, false
+	for _, tc := range []struct {
+		name    string
+		version kmip.ProtocolVersion
+		v1      *bool
+		v2      kmip.AsynchronousIndicator
+		// The Asynchronous Indicator values expected on the wire.
+		wire []any
+		// The header fields expected after decoding.
+		wantV1 *bool
+		wantV2 kmip.AsynchronousIndicator
+	}{
+		{"v1.4 boolean", kmip.V1_4, &tru, 0, []any{true}, &tru, 0},
+		{"v1.4 false boolean", kmip.V1_4, &fals, 0, []any{false}, &fals, 0},
+		{"v1.4 drops the enumeration", kmip.V1_4, &tru, kmip.AsynchronousIndicatorOptional, []any{true}, &tru, 0},
+		{"v1.4 omitted", kmip.V1_4, nil, kmip.AsynchronousIndicatorOptional, nil, nil, 0},
+		{"v2.0 enumeration", kmip.V2_0, nil, kmip.AsynchronousIndicatorOptional, []any{ttlv.Enum(kmip.AsynchronousIndicatorOptional)}, nil, kmip.AsynchronousIndicatorOptional},
+		{"v2.0 drops the boolean", kmip.V2_0, &tru, kmip.AsynchronousIndicatorMandatory, []any{ttlv.Enum(kmip.AsynchronousIndicatorMandatory)}, nil, kmip.AsynchronousIndicatorMandatory},
+		{"v2.0 omitted", kmip.V2_0, &tru, 0, nil, nil, 0},
+	} {
+		for _, f := range messageFormats {
+			t.Run(tc.name+"/"+f.name, func(t *testing.T) {
+				msg := kmip.NewRequestMessage(tc.version, &payloads.DiscoverVersionsRequestPayload{})
+				msg.Header.AsynchronousIndicator = tc.v1
+				msg.Header.AsynchronousIndicatorV2 = tc.v2
+				data := f.marshal(&msg)
+
+				raw := ttlv.Value{}
+				require.NoError(t, f.unmarshal(data, &raw))
+				require.Equal(t, tc.wire, childFields(raw, kmip.TagRequestHeader, kmip.TagAsynchronousIndicator), "Asynchronous Indicator on the wire")
+
+				got := kmip.RequestMessage{}
+				require.NoError(t, f.unmarshal(data, &got))
+				require.Equal(t, tc.wantV1, got.Header.AsynchronousIndicator)
+				require.Equal(t, tc.wantV2, got.Header.AsynchronousIndicatorV2)
+			})
+		}
+	}
+}
+
+func TestRequestBatchItemEphemeral(t *testing.T) {
+	tru, fals := true, false
+	for _, tc := range []struct {
+		name      string
+		version   kmip.ProtocolVersion
+		ephemeral *bool
+		// The Ephemeral values expected on the wire.
+		wire []any
+		// The Ephemeral field expected after decoding.
+		want *bool
+	}{
+		{"v1.4 drops true", kmip.V1_4, &tru, nil, nil},
+		{"v1.4 drops false", kmip.V1_4, &fals, nil, nil},
+		{"v1.4 omitted", kmip.V1_4, nil, nil, nil},
+		{"v2.0 true", kmip.V2_0, &tru, []any{true}, &tru},
+		{"v2.0 false", kmip.V2_0, &fals, []any{false}, &fals},
+		{"v2.0 omitted", kmip.V2_0, nil, nil, nil},
+	} {
+		for _, f := range messageFormats {
+			t.Run(tc.name+"/"+f.name, func(t *testing.T) {
+				msg := kmip.NewRequestMessage(tc.version, &payloads.DiscoverVersionsRequestPayload{})
+				msg.BatchItem[0].Ephemeral = tc.ephemeral
+				data := f.marshal(&msg)
+
+				raw := ttlv.Value{}
+				require.NoError(t, f.unmarshal(data, &raw))
+				require.Equal(t, tc.wire, childFields(raw, kmip.TagBatchItem, kmip.TagEphemeral), "Ephemeral on the wire")
+
+				got := kmip.RequestMessage{}
+				require.NoError(t, f.unmarshal(data, &got))
+				require.Equal(t, tc.want, got.BatchItem[0].Ephemeral)
+			})
+		}
+	}
+}
+
+func TestDecodeReusedBatchItems(t *testing.T) {
+	decode := func(t *testing.T, item, into any) {
+		t.Helper()
+		enc := ttlv.NewTTLVEncoder()
+		enc.TagAny(kmip.TagBatchItem, item)
+		dec, err := ttlv.NewTTLVDecoder(enc.Bytes())
+		require.NoError(t, err)
+		require.NoError(t, dec.TagAny(kmip.TagBatchItem, into))
+	}
+
+	t.Run("Request", func(t *testing.T) {
+		ephemeral := true
+		first := kmip.RequestBatchItem{
+			Operation:         kmip.OperationDiscoverVersions,
+			Ephemeral:         &ephemeral,
+			UniqueBatchItemID: []byte{0x01},
+			RequestPayload:    &payloads.DiscoverVersionsRequestPayload{},
+		}
+		second := kmip.RequestBatchItem{
+			Operation:      kmip.OperationDiscoverVersions,
+			RequestPayload: &payloads.DiscoverVersionsRequestPayload{},
+		}
+		item := kmip.RequestBatchItem{}
+		decode(t, &first, &item)
+		require.Equal(t, first, item)
+		decode(t, &second, &item)
+		require.Equal(t, second, item)
+	})
+
+	t.Run("Response", func(t *testing.T) {
+		first := kmip.ResponseBatchItem{
+			Operation:         kmip.OperationDiscoverVersions,
+			UniqueBatchItemID: []byte{0x01},
+			ResultStatus:      kmip.ResultStatusOperationFailed,
+			ResultReason:      kmip.ResultReasonGeneralFailure,
+			ResultMessage:     "failure",
+		}
+		second := kmip.ResponseBatchItem{
+			Operation:       kmip.OperationDiscoverVersions,
+			ResultStatus:    kmip.ResultStatusSuccess,
+			ResponsePayload: &payloads.DiscoverVersionsResponsePayload{},
+		}
+		item := kmip.ResponseBatchItem{}
+		decode(t, &first, &item)
+		require.Equal(t, first, item)
+		decode(t, &second, &item)
+		require.Equal(t, second, item)
+	})
+}
+
 func TestEncodeDecodeResponse(t *testing.T) {
 	msg := kmip.ResponseMessage{
 		Header: kmip.ResponseHeader{
