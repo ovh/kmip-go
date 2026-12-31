@@ -195,6 +195,7 @@ func validateTTLVValues(buf []byte, depth int) error {
 		// a huge length would be read as a negative one, which would pass the check below.
 		length := uint64(binary.BigEndian.Uint32(buf[4:8]))
 		padded := length + (8-length%8)%8
+		//nolint:gosec // this cast is safe as we already checked that the buffer holds at least 8 bytes.
 		if padded > uint64(len(buf)-8) {
 			return Errorf("TTLV value too short. Got %d bytes, expected %d", len(buf)-8, padded)
 		}
@@ -208,14 +209,17 @@ func validateTTLVValues(buf []byte, depth int) error {
 		if ty == 0 || ty > TypeInterval {
 			return Errorf("invalid TTLV type %s", ty)
 		}
+		//nolint:gosec // this cast is safe as the length is at most the size of the buffer.
 		if !validValueLength(ty, int(length)) {
 			return Errorf("invalid TTLV %s value length %d", ty, length)
 		}
 		if ty == TypeStructure {
+			//nolint:gosec // this cast is safe as the length is at most the size of the buffer.
 			if err := validateTTLVValues(buf[8:8+int(length)], depth+1); err != nil {
 				return err
 			}
 		}
+		//nolint:gosec // this cast is safe as the padded length is at most the size of the buffer.
 		buf = buf[8+int(padded):]
 	}
 	return nil
