@@ -53,6 +53,12 @@ func (s *TtlvEncodingSuite) TestEncodeLongInteger() {
 	s.Equal(expected, strings.ToUpper(hex.EncodeToString(s.enc.Bytes())))
 }
 
+func (s *TtlvEncodingSuite) TestEncodeDateTimeExtended() {
+	s.enc.DateTimeExtended(0x540001, -2)
+	expected := expectedHex("54 00 01 | 0B | 00 00 00 08 | FF FF FF FF FF FF FF FE")
+	s.Equal(expected, strings.ToUpper(hex.EncodeToString(s.enc.Bytes())))
+}
+
 func (s *TtlvEncodingSuite) TestEncodeBigInteger() {
 	s.Run("positive", func() {
 		s.enc.Clear()
@@ -156,6 +162,13 @@ func (s *TtlvDecodingSuite) TestDecodeLongInteger() {
 	s.Equal(int64(123456789000000000), v)
 }
 
+func (s *TtlvDecodingSuite) TestDecodeDateTimeExtended() {
+	dec := decodeHex("54 00 01 | 0B | 00 00 00 08 | FF FF FF FF FF FF FF FE")
+	v, err := dec.DateTimeExtended(0x540001)
+	s.NoError(err)
+	s.Equal(int64(-2), v)
+}
+
 func (s *TtlvDecodingSuite) TestDecodeBigInteger() {
 	s.Run("positive", func() {
 		b := big.NewInt(0)
@@ -233,6 +246,8 @@ func (s *TtlvDecodingSuite) TestValidateMalformed() {
 		{"Boolean of length 0", "42 00 20 | 06 | 00 00 00 00 | 00 00 00 00 00 00 00 00"},
 		{"DateTime of length 0", "42 00 20 | 09 | 00 00 00 00"},
 		{"Interval of length 0", "42 00 20 | 0A | 00 00 00 00"},
+		{"DateTimeExtended of length 2", "42 00 20 | 0B | 00 00 00 02 | 00 01 00 00 00 00 00 00"},
+		{"DateTimeExtended of length 16", "42 00 20 | 0B | 00 00 00 10 | 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 02"},
 		// The first value of a structure was read without being validated.
 		{"nested Integer of length 0", "42 00 20 | 01 | 00 00 00 08 | 42 00 04 | 02 | 00 00 00 00"},
 		{"nested value overflowing its parent", "42 00 20 | 01 | 00 00 00 08 | 42 00 04 | 07 | 00 00 00 20"},

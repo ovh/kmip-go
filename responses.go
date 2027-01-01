@@ -16,6 +16,7 @@ type ResponseHeader struct {
 	ProtocolVersion        ProtocolVersion `ttlv:",set-version"`
 	TimeStamp              time.Time
 	Nonce                  *Nonce            `ttlv:",version=v1.2.."`
+	ServerHashedPassword   []byte            `ttlv:",omitempty,version=v2.0.."`
 	AttestationType        []AttestationType `ttlv:",version=v1.2.."`
 	ClientCorrelationValue string            `ttlv:",omitempty,version=v1.4.."`
 	ServerCorrelationValue string            `ttlv:",omitempty,version=v1.4.."`
@@ -73,6 +74,8 @@ func (pv *ResponseBatchItem) TagEncodeTTLV(e *ttlv.Encoder, tag int) {
 
 func (pv *ResponseBatchItem) TagDecodeTTLV(d *ttlv.Decoder, tag int) error {
 	return d.Struct(tag, func(d *ttlv.Decoder) error {
+		// Reset the receiver, so that the optional fields from a previous decoding are not kept.
+		*pv = ResponseBatchItem{}
 		if err := d.Opt(TagOperation, &pv.Operation); err != nil {
 			return err
 		}
